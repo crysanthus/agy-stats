@@ -46,7 +46,7 @@ Google Antigravity stores per-step token telemetry locally in `transcript.jsonl`
 git clone https://github.com/crysanthus/agy-stats.git
 cd agy-stats
 go run ./cmd/agy-stats
-# Open http://127.0.0.1:7331
+# Automatically opens http://127.0.0.1:7331 in your default browser and exits when you close the tab
 ```
 
 ### Terminal-only summary (`--once`)
@@ -62,6 +62,7 @@ go run ./cmd/agy-stats --once
 | `--addr` | `127.0.0.1:7331` | HTTP listen address |
 | `--data-dir` | `~/.gemini/antigravity` | Path to the local Antigravity data directory |
 | `--once` | `false` | Print a one-shot summary table to stdout and exit |
+| `--open` | `true` | Open the dashboard in your default browser on startup (`--open=false` to skip) |
 | `--auto-exit` | `true` | Automatically shut down after the last browser tab closes (`--auto-exit=false` to keep running) |
 | `--exit-grace` | `5s` | Grace period after the last tab disconnects before shutting down (allows page reloads) |
 

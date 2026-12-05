@@ -6,10 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -29,6 +32,7 @@ func main() {
 	dataDir := flag.String("data-dir", defaultDir, "Path to Antigravity data directory")
 	addr := flag.String("addr", "127.0.0.1:7331", "HTTP listen address")
 	once := flag.Bool("once", false, "Print a one-shot summary to stdout and exit")
+	openTab := flag.Bool("open", true, "Open the dashboard in the default browser on startup")
 	autoExit := flag.Bool("auto-exit", true, "Automatically exit when the last browser tab closes")
 	exitGrace := flag.Duration("exit-grace", 5*time.Second, "Grace period after the last browser tab closes before exiting")
 	flag.Parse()
@@ -85,10 +89,58 @@ func main() {
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("agy-stats listening on http://%s (watching %s, auto-exit: %s)", *addr, *dataDir, autoExitDesc)
-	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatalf("listen %s: %v", *addr, err)
+	}
+	url := browseURL(ln.Addr().String())
+
+	log.Printf("agy-stats listening on %s (watching %s, auto-exit: %s)", url, *dataDir, autoExitDesc)
+	if *openTab {
+		go func() {
+			if err := openBrowser(url); err != nil {
+				log.Printf("could not open browser (%v); open %s manually", err, url)
+			}
+		}()
+	}
+
+	if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server: %v", err)
 	}
+}
+
+func browseURL(listenAddr string) string {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil {
+		return "http://" + listenAddr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("http://%s", net.JoinHostPort(host, port))
+}
+
+func browserCommand(goos, url string) (string, []string) {
+	switch goos {
+	case "darwin":
+		return "open", []string{url}
+	case "windows":
+		return "rundll32", []string{"url.dll,FileProtocolHandler", url}
+	default:
+		return "xdg-open", []string{url}
+	}
+}
+
+func openBrowser(url string) error {
+	name, args := browserCommand(runtime.GOOS, url)
+	cmd := exec.Command(name, args...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
+	return nil
 }
 
 func printSummaryOnce(st *store.Store) {

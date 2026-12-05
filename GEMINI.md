@@ -8,7 +8,7 @@ This file provides repository context, architectural invariants, and verificatio
 
 ## Directory Layout
 
-- `cmd/agy-stats/main.go` — CLI entrypoint (`--data-dir`, `--addr`, `--once`, `--auto-exit`, `--exit-grace`) and graceful shutdown.
+- `cmd/agy-stats/main.go` — CLI entrypoint (`--data-dir`, `--addr`, `--once`, `--open`, `--auto-exit`, `--exit-grace`) and graceful shutdown.
 - `internal/model/types.go` — In-memory and JSON API structs (`TokenTotals`, `StepRecord`, `ConversationSummary`, `ToolStat`, `LiveSnapshot`, response DTOs).
 - `internal/store/store.go` — Read-only SQLite reader (`conversation_summaries.db`), incremental byte-offset `transcript.jsonl` tailer, aggregations, and SSE subscriber pub/sub.
 - `internal/store/store_test.go` — Unit tests for partial-line tailing, >64 KB lines, truncation resets, `NextFreshDelta` attribution, and subagent rollups.
