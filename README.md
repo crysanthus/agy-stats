@@ -62,6 +62,8 @@ go run ./cmd/agy-stats --once
 | `--addr` | `127.0.0.1:7331` | HTTP listen address |
 | `--data-dir` | `~/.gemini/antigravity` | Path to the local Antigravity data directory |
 | `--once` | `false` | Print a one-shot summary table to stdout and exit |
+| `--auto-exit` | `true` | Automatically shut down after the last browser tab closes (`--auto-exit=false` to keep running) |
+| `--exit-grace` | `5s` | Grace period after the last tab disconnects before shutting down (allows page reloads) |
 
 ---
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"agy-stats/internal/store"
@@ -17,6 +18,12 @@ import (
 type Server struct {
 	store *store.Store
 	mux   *http.ServeMux
+
+	clientMu      sync.Mutex
+	activeClients int
+	idleGrace     time.Duration
+	onIdleExit    func()
+	exitTimer     *time.Timer
 }
 
 // New constructs an HTTP handler wired to st.
@@ -34,6 +41,59 @@ func New(st *store.Store) (*Server, error) {
 // Handler returns the root http.Handler.
 func (s *Server) Handler() http.Handler {
 	return s.mux
+}
+
+// SetIdleExit configures an optional callback invoked when the last active SSE
+// client disconnects and no new client reconnects within grace.
+func (s *Server) SetIdleExit(grace time.Duration, onExit func()) {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	s.idleGrace = grace
+	s.onIdleExit = onExit
+}
+
+func (s *Server) onClientConnect() {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	s.activeClients++
+	if s.exitTimer != nil {
+		s.exitTimer.Stop()
+		s.exitTimer = nil
+	}
+}
+
+func (s *Server) onClientDisconnect() {
+	s.clientMu.Lock()
+	if s.activeClients > 0 {
+		s.activeClients--
+	}
+	if s.activeClients > 0 || s.onIdleExit == nil {
+		s.clientMu.Unlock()
+		return
+	}
+	if s.exitTimer != nil {
+		s.exitTimer.Stop()
+		s.exitTimer = nil
+	}
+	grace := s.idleGrace
+	onExit := s.onIdleExit
+	if grace <= 0 {
+		s.clientMu.Unlock()
+		go onExit()
+		return
+	}
+	s.exitTimer = time.AfterFunc(grace, func() {
+		s.clientMu.Lock()
+		if s.activeClients != 0 || s.onIdleExit == nil {
+			s.clientMu.Unlock()
+			return
+		}
+		s.exitTimer = nil
+		cb := s.onIdleExit
+		s.clientMu.Unlock()
+		cb()
+	})
+	s.clientMu.Unlock()
 }
 
 func (s *Server) registerRoutes() error {
@@ -166,6 +226,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+
+	s.onClientConnect()
+	defer s.onClientDisconnect()
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")

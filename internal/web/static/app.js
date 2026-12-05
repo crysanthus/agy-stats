@@ -1210,13 +1210,18 @@
 
   // --- Live SSE ---
   let refreshTimer = null;
+  let eventSource = null;
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refreshAll, 250);
   }
 
   function connectSSE() {
+    if (eventSource) {
+      eventSource.close();
+    }
     const es = new EventSource('/api/events');
+    eventSource = es;
     es.addEventListener('open', () => {
       sseStatus.classList.add('is-connected');
       sseStatus.classList.remove('is-error');
@@ -1234,6 +1239,13 @@
       sseStatusText.textContent = 'Reconnecting…';
     });
   }
+
+  window.addEventListener('pagehide', () => {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+  });
 
   refreshAll();
   connectSSE();

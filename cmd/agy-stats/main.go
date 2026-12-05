@@ -29,6 +29,8 @@ func main() {
 	dataDir := flag.String("data-dir", defaultDir, "Path to Antigravity data directory")
 	addr := flag.String("addr", "127.0.0.1:7331", "HTTP listen address")
 	once := flag.Bool("once", false, "Print a one-shot summary to stdout and exit")
+	autoExit := flag.Bool("auto-exit", true, "Automatically exit when the last browser tab closes")
+	exitGrace := flag.Duration("exit-grace", 5*time.Second, "Grace period after the last browser tab closes before exiting")
 	flag.Parse()
 
 	if *dataDir == "" {
@@ -45,8 +47,10 @@ func main() {
 		return
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSig()
+	ctx, cancel := context.WithCancel(sigCtx)
+	defer cancel()
 
 	w, err := watcher.New(*dataDir, st)
 	if err != nil {
@@ -59,6 +63,15 @@ func main() {
 		log.Fatalf("init server: %v", err)
 	}
 
+	autoExitDesc := "off"
+	if *autoExit {
+		autoExitDesc = exitGrace.String()
+		srv.SetIdleExit(*exitGrace, func() {
+			log.Printf("no browser tabs connected for %s; shutting down", *exitGrace)
+			cancel()
+		})
+	}
+
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
@@ -67,12 +80,12 @@ func main() {
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancelShutdown()
 		_ = httpServer.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("agy-stats listening on http://%s (watching %s)", *addr, *dataDir)
+	log.Printf("agy-stats listening on http://%s (watching %s, auto-exit: %s)", *addr, *dataDir, autoExitDesc)
 	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("http server: %v", err)
 	}
