@@ -871,6 +871,7 @@ dialog#convDialog {
   width: min(1040px, 94vw);
   max-height: 90vh;
   margin: auto;
+  overflow: hidden;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
 }
 
@@ -883,6 +884,7 @@ dialog#convDialog::backdrop {
   display: flex;
   flex-direction: column;
   max-height: 90vh;
+  height: min(88vh, 920px);
 }
 
 .dialog-head {
@@ -893,6 +895,7 @@ dialog#convDialog::backdrop {
   padding: 1rem 1.25rem;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+  flex-shrink: 0;
 }
 
 .dialog-title-wrap h2 {
@@ -925,10 +928,17 @@ dialog#convDialog::backdrop {
 
 .dialog-body {
   padding: 1.1rem 1.25rem;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 1rem;
+}
+
+.dialog-body > * {
+  flex-shrink: 0;
 }
 
 .subagent-chips {
@@ -1045,6 +1055,9 @@ tr.step-inspector-row td {
 
 .step-inspector-panel {
   padding: 0.9rem 1rem;
+  width: 100%;
+  max-width: min(940px, calc(94vw - 4.5rem));
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -1086,8 +1099,10 @@ tr.step-inspector-row td {
   line-height: 1.45;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 360px;
+  overflow-wrap: anywhere;
+  max-height: 420px;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .inspector-pre.inspector-err {

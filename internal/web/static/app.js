@@ -847,6 +847,8 @@
     state.expandedSteps.set(stepIndex, { loading: true });
     if (state.lastDetail) {
       renderConversationDetail(state.lastDetail, true);
+      const insp = convDialogBody.querySelector(`tr.step-inspector-row[data-inspector-for="${stepIndex}"]`);
+      if (insp) insp.scrollIntoView({ block: 'nearest' });
     }
     try {
       const qs = full ? '?full=true' : '';
@@ -859,6 +861,8 @@
     }
     if (state.lastDetail) {
       renderConversationDetail(state.lastDetail, true);
+      const insp = convDialogBody.querySelector(`tr.step-inspector-row[data-inspector-for="${stepIndex}"]`);
+      if (insp) insp.scrollIntoView({ block: 'nearest' });
     }
   }
 
