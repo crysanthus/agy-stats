@@ -1,0 +1,21 @@
+# Binaries and build artifacts
+/agy-stats
+/agy-stats.exe
+/dist/
+*.exe
+*.test
+*.out
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Local secrets / environment
+.env
+.env.*
+
+.env

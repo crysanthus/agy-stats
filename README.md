@@ -1,0 +1,154 @@
+# agy-stats
+
+A lightweight, single-binary Go telemetry dashboard for **Google Antigravity** (`~/.gemini/antigravity`) with real-time Server-Sent Events (SSE) updates, rolling quota window summaries, and step-by-step action/context inspection.
+
+![Go Version](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![Zero Dependencies UI](https://img.shields.io/badge/Web%20UI-Embedded%20%2F%20Zero%20JS%20Deps-blue)
+
+---
+
+## Why `agy-stats`?
+
+Google Antigravity stores per-step token telemetry locally in `transcript.jsonl` files and conversation metadata in SQLite (`conversation_summaries.db`), while its desktop UI only shows high-level quota pools. `agy-stats` turns those local logs into a fast, read-only observability dashboard (~11 MB binary, ~19 MB RAM) with live updates as your agents work.
+
+### Key Features
+
+- **Live Telemetry (SSE + `fsnotify`):** Incrementally tails `brain/*/.system_generated/logs/transcript.jsonl` by byte offset and monitors SQLite WAL updates without locking Antigravity.
+- **Rolling Quota Windows:** Tracks **Last 5 Hours**, **Last 24 Hours**, **Last 7 Days**, and **All Time** totals across **Fresh Input**, **Cache Read**, **Output**, and **Cache Hit %**, plus live 5-minute burn rate (`tok/m`).
+- **Surface, Model & Project Breakdowns:** Separates Antigravity App vs. Antigravity CLI (`agy`), model variants, and workspaces/projects with interactive cross-filtering.
+- **Dig-Deep Conversation Inspector:** Click any conversation to inspect direct vs. rolled-up subagent totals, a **Context Window Growth** SVG chart (marking `CHECKPOINT` compactions and `ERROR_MESSAGE` events), child subagents, and a step-by-step timeline.
+- **Actions & Tool Context Bloat:** Ranks tools (`run_command`, `read_file`, `edit_file`, `exit_plan_mode`, `webview_browser`, etc.) by call count and **Context Bloat** (fresh `input_tokens` added on the immediately following model step).
+- **Zero-Runtime-Dependency Web UI:** Embedded via `go:embed`, adaptive light/dark theme (`prefers-color-scheme` + `light-dark()`), accessible sortable tables, and native `<dialog>` modal.
+
+---
+
+## Quick Start
+
+### Run directly from source
+
+```bash
+git clone https://github.com/crysanthus/agy-stats.git
+cd agy-stats
+go run ./cmd/agy-stats
+# Open http://127.0.0.1:7331
+```
+
+### Terminal-only summary (`--once`)
+
+```bash
+go run ./cmd/agy-stats --once
+```
+
+### CLI Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--addr` | `127.0.0.1:7331` | HTTP listen address |
+| `--data-dir` | `~/.gemini/antigravity` | Path to the local Antigravity data directory |
+| `--once` | `false` | Print a one-shot summary table to stdout and exit |
+
+---
+
+## Build Commands (Linux, Windows, macOS)
+
+`agy-stats` uses pure-Go SQLite (`modernc.org/sqlite`), so cross-compiling with `CGO_ENABLED=0` works from any host OS with no C toolchain required.
+
+### Linux
+
+```bash
+# x86_64 (amd64)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-linux-amd64 ./cmd/agy-stats
+
+# ARM64
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-linux-arm64 ./cmd/agy-stats
+```
+
+### Windows
+
+```bash
+# x86_64 (amd64)
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-windows-amd64.exe ./cmd/agy-stats
+
+# ARM64
+CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-windows-arm64.exe ./cmd/agy-stats
+```
+
+*(In PowerShell, set `$env:CGO_ENABLED="0"; $env:GOOS="windows"; $env:GOARCH="amd64"` before `go build -trimpath -ldflags="-s -w" -o dist\agy-stats-windows-amd64.exe .\cmd\agy-stats`.)*
+
+### macOS
+
+```bash
+# Apple Silicon (M1/M2/M3/M4 - arm64)
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-darwin-arm64 ./cmd/agy-stats
+
+# Intel (amd64)
+CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/agy-stats-darwin-amd64 ./cmd/agy-stats
+```
+
+### Build All Platforms at Once
+
+```bash
+make build-all
+# or
+./scripts/build.sh
+```
+
+---
+
+## Architecture
+
+```text
+~/.gemini/antigravity/
+  ├── brain/<conv-id>/.system_generated/logs/transcript.jsonl  ──► Incremental tailer (fsnotify + byte offset)
+  └── conversation_summaries.db (mode=ro)                      ──► Metadata & active status reader (modernc.org/sqlite)
+                                                                      │
+                                                                      ▼
+                                                         In-memory Store (Go)
+                                                                      │
+                                          ┌───────────────────────────┴───────────────────────────┐
+                                          ▼                                                       ▼
+                           HTTP + SSE Server (:7331)                                      CLI `--once` summary
+                     (go:embed vanilla HTML/CSS/SVG/JS)
+```
+
+### How Metrics Are Calculated
+
+| Metric | Formula / Source |
+| --- | --- |
+| **Fresh Input** | `input_tokens` on `PLANNER_RESPONSE` / `CHECKPOINT` steps (uncached prompt tokens) |
+| **Cache Read** | `cache_read_tokens` (prompt prefix served from cache) |
+| **Output** | `output_tokens` (generated + reasoning tokens) |
+| **Context Size** | `input_tokens + cache_read_tokens` at that step |
+| **Cache Hit %** | `cache_read_tokens / (input_tokens + cache_read_tokens)` |
+| **Context Bloat** | Fresh `input_tokens` of the immediately following `PLANNER_RESPONSE` (before any `USER_INPUT` or `CHECKPOINT`), split evenly when multiple tools run in one step |
+| **Subagent Rollup** | Groups child conversations (`nesting_depth > 0`) via `parent_conversation_id` into their parent thread |
+
+> **Note:** Official quota percentages are enforced server-side by Google Antigravity and are not stored locally in plaintext. `agy-stats` mirrors the 5-hour and 7-day rolling windows using your exact local token counts.
+
+---
+
+## HTTP API
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /` | Embedded web dashboard |
+| `GET /api/summary?range=5h\|24h\|7d\|30d\|all&surface=&model=&project=` | Rolling windows, breakdowns, time series, top tools, and live snapshot |
+| `GET /api/conversations?range=...&rollup=true\|false&q=...` | Filtered conversation summaries |
+| `GET /api/conversations/{id}` | Deep-dive step timeline, context growth, child subagents, and per-conversation tools |
+| `GET /api/tools?range=...` | Ranked tool call counts and context bloat impact |
+| `GET /api/events` | Server-Sent Events stream (`event: update`) pushed on store changes |
+
+---
+
+## Development
+
+```bash
+go test -v ./...
+```
+
+---
+
+## License
+
+[MIT](LICENSE)

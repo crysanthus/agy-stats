@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>agy-stats · Antigravity Token Telemetry</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18"/>
+            <path d="M7 15l4-5 4 3 5-7"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="app-title">agy-stats</h1>
+          <p class="app-subtitle">Live Antigravity Token &amp; Action Telemetry</p>
+        </div>
+      </div>
+
+      <div class="live-strip">
+        <span id="sseStatus" class="pill pill-live" title="Real-time Server-Sent Events connection">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="sseStatusText">Connecting…</span>
+        </span>
+        <button id="activeAgentsBtn" type="button" class="pill pill-active" disabled title="Inspect currently running conversation">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="activeAgentsText">0 active</span>
+        </button>
+        <span id="burnRatePill" class="pill pill-rate" title="Rolling 5-minute token rate (total / fresh)">
+          0 tok/m
+        </span>
+      </div>
+    </div>
+
+    <div class="controls-bar">
+      <div class="range-pills" role="group" aria-label="Time range">
+        <button type="button" class="range-btn" data-range="5h">5h</button>
+        <button type="button" class="range-btn" data-range="24h">24h</button>
+        <button type="button" class="range-btn is-active" data-range="7d">7d</button>
+        <button type="button" class="range-btn" data-range="30d">30d</button>
+        <button type="button" class="range-btn" data-range="all">All</button>
+      </div>
+
+      <div class="filter-selects">
+        <label class="select-wrap">
+          <span class="select-label">Surface</span>
+          <select id="filterSurface">
+            <option value="">All surfaces</option>
+          </select>
+        </label>
+        <label class="select-wrap">
+          <span class="select-label">Model</span>
+          <select id="filterModel">
+            <option value="">All models</option>
+          </select>
+        </label>
+        <label class="select-wrap">
+          <span class="select-label">Project</span>
+          <select id="filterProject">
+            <option value="">All projects</option>
+          </select>
+        </label>
+        <button id="resetFiltersBtn" type="button" class="btn-ghost">Reset</button>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist" aria-label="Dashboard views">
+      <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" class="tab-btn is-active">Overview</button>
+      <button type="button" role="tab" id="tab-conversations" aria-controls="panel-conversations" aria-selected="false" class="tab-btn">Conversations</button>
+      <button type="button" role="tab" id="tab-tools" aria-controls="panel-tools" aria-selected="false" class="tab-btn">Actions &amp; Tools</button>
+      <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="false" class="tab-btn">Live Feed</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- OVERVIEW PANEL -->
+    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="tab-panel">
+      <div class="section-head">
+        <h2>Rolling Quota Windows</h2>
+        <span id="filteredMetaNote" class="muted"></span>
+      </div>
+
+      <div id="rollingCards" class="kpi-grid"></div>
+
+      <div class="card chart-card">
+        <div class="card-head">
+          <div>
+            <h3>Token Usage Over Time</h3>
+            <p class="muted" id="chartSubtitle">Fresh input, cached prefix reads, and output tokens</p>
+          </div>
+          <div class="legend" aria-hidden="true">
+            <span class="legend-item"><i class="swatch swatch-fresh"></i>Fresh Input</span>
+            <span class="legend-item"><i class="swatch swatch-cache"></i>Cache Read</span>
+            <span class="legend-item"><i class="swatch swatch-out"></i>Output</span>
+          </div>
+        </div>
+        <div id="timeChartWrap" class="chart-wrap"></div>
+      </div>
+
+      <div class="breakdown-grid">
+        <div class="card">
+          <div class="card-head">
+            <h3>By Surface / App</h3>
+            <span class="muted">Click bar to filter</span>
+          </div>
+          <div id="breakdownSurface" class="breakdown-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>By Model</h3>
+            <span class="muted">Click bar to filter</span>
+          </div>
+          <div id="breakdownModel" class="breakdown-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h3>By Project / Workspace</h3>
+            <span class="muted">Click bar to filter</span>
+          </div>
+          <div id="breakdownProject" class="breakdown-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CONVERSATIONS PANEL -->
+    <section id="panel-conversations" role="tabpanel" aria-labelledby="tab-conversations" class="tab-panel" hidden>
+      <div class="panel-toolbar">
+        <div class="search-wrap">
+          <input id="convSearch" type="search" placeholder="Search conversations, projects, models, or IDs…" aria-label="Search conversations">
+        </div>
+        <label class="checkbox-label">
+          <input id="convRollup" type="checkbox" checked>
+          <span>Roll up subagents into parent</span>
+        </label>
+        <span id="convCountNote" class="muted"></span>
+      </div>
+
+      <div class="card table-card">
+        <div id="convTableStatus" class="sr-only" role="status"></div>
+        <div class="table-wrap" role="region" aria-labelledby="convTableCap" tabindex="0">
+          <table id="convTable">
+            <caption id="convTableCap" class="table-caption">Conversations — click any row to inspect steps, context growth, and subagents</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-type="string">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Conversation</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" data-type="string">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Primary Model</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Fresh Input</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Cache Read</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Output</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Peak Context</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Cache Hit</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Steps</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number" aria-sort="descending">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Last Active</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="convTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOOLS PANEL -->
+    <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" class="tab-panel" hidden>
+      <div class="section-head">
+        <h2>Actions &amp; Tool Impact</h2>
+        <span class="muted">Context Bloat measures fresh input tokens added on the immediately following model step</span>
+      </div>
+
+      <div class="card table-card">
+        <div id="toolsTableStatus" class="sr-only" role="status"></div>
+        <div class="table-wrap" role="region" aria-labelledby="toolsTableCap" tabindex="0">
+          <table id="toolsTable">
+            <caption id="toolsTableCap" class="table-caption">Tool actions ranked by context bloat added and call frequency</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-type="string">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Tool / Action</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Calls</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Steps</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Output Tokens</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number" aria-sort="descending">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Context Bloat</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Avg Bloat / Call</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col">Top Conversations</th>
+              </tr>
+            </thead>
+            <tbody id="toolsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIVE FEED PANEL -->
+    <section id="panel-live" role="tabpanel" aria-labelledby="tab-live" class="tab-panel" hidden>
+      <div class="section-head">
+        <h2>Live Step Stream</h2>
+        <span class="muted">Latest 30 model &amp; system steps across all surfaces (click any row to inspect)</span>
+      </div>
+      <div id="liveFeedList" class="live-feed-list"></div>
+    </section>
+  </main>
+
+  <!-- CONVERSATION DIG-DEEP MODAL -->
+  <dialog id="convDialog" closedby="any" aria-labelledby="convDialogTitle">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div class="dialog-title-wrap">
+          <div id="convDialogBadges" class="badge-row"></div>
+          <h2 id="convDialogTitle">Conversation Details</h2>
+          <p id="convDialogSubtitle" class="muted"></p>
+        </div>
+        <button id="convDialogCloseBtn" type="button" class="btn-close" aria-label="Close conversation details">✕</button>
+      </div>
+
+      <div id="convDialogBody" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
