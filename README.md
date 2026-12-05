@@ -8,6 +8,16 @@ A lightweight, single-binary Go telemetry dashboard for **Google Antigravity** (
 
 ---
 
+## Screenshots
+
+### Overview Dashboard — Rolling Quota Windows, Time Series & Breakdowns
+![agy-stats Overview Dashboard](docs/screenshots/overview.png)
+
+### Conversation Dig-Deep — Subagent Rollups, Context Window Growth & Step Timeline
+![agy-stats Conversation Dig-Deep Modal](docs/screenshots/conversation-detail.png)
+
+---
+
 ## Why `agy-stats`?
 
 Google Antigravity stores per-step token telemetry locally in `transcript.jsonl` files and conversation metadata in SQLite (`conversation_summaries.db`), while its desktop UI only shows high-level quota pools. `agy-stats` turns those local logs into a fast, read-only observability dashboard (~11 MB binary, ~19 MB RAM) with live updates as your agents work.
