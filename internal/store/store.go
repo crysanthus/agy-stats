@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"agy-stats/internal/model"
 	_ "modernc.org/sqlite"
@@ -47,6 +48,7 @@ type rawStep struct {
 	OutputTokens    int64         `json:"output_tokens"`
 	ToolCalls       []rawToolCall `json:"tool_calls"`
 	Error           string        `json:"error"`
+	Content         string        `json:"content"`
 }
 
 // Store maintains an in-memory, incrementally updated index of Antigravity
@@ -425,8 +427,8 @@ func parseRawStep(convID string, raw []byte) (model.StepRecord, bool) {
 	hasTools := len(rs.ToolCalls) > 0
 
 	switch rs.Type {
-	case "PLANNER_RESPONSE", "CHECKPOINT", "USER_INPUT", "ERROR_MESSAGE":
-		// Keep these step types for timeline, compaction, error, and token tracking.
+	case "PLANNER_RESPONSE", "CHECKPOINT", "USER_INPUT", "SYSTEM_MESSAGE", "ERROR_MESSAGE":
+		// Keep these step types for timeline, compaction, prompt, error, and token tracking.
 	default:
 		if !hasTokens && !hasTools {
 			return model.StepRecord{}, false
@@ -479,6 +481,7 @@ func parseRawStep(convID string, raw []byte) (model.StepRecord, bool) {
 		CacheHitRate:    hitRate,
 		Tools:           tools,
 		ErrorMsg:        errMsg,
+		Preview:         makePreview(rs.Type, rs.Content),
 	}, true
 }
 
@@ -1410,4 +1413,206 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 		Version: s.version,
 		Tools:   out,
 	}
+}
+
+func makePreview(stepType, content string) string {
+	switch stepType {
+	case "USER_INPUT", "SYSTEM_MESSAGE", "CHECKPOINT":
+	default:
+		return ""
+	}
+	s := strings.TrimSpace(content)
+	if s == "" {
+		return ""
+	}
+	if stepType == "USER_INPUT" {
+		if idx := strings.Index(s, "<USER_REQUEST>"); idx >= 0 {
+			s = s[idx+len("<USER_REQUEST>"):]
+			if end := strings.Index(s, "</USER_REQUEST>"); end >= 0 {
+				s = s[:end]
+			}
+		}
+	} else if stepType == "SYSTEM_MESSAGE" {
+		if idx := strings.Index(s, "<SYSTEM_MESSAGE>"); idx >= 0 {
+			s = s[idx+len("<SYSTEM_MESSAGE>"):]
+			if end := strings.Index(s, "</SYSTEM_MESSAGE>"); end >= 0 {
+				s = s[:end]
+			}
+		}
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > 110 {
+		return string(runes[:107]) + "..."
+	}
+	return s
+}
+
+func truncateUTF8(s string, maxBytes int) (string, bool, int) {
+	origLen := len(s)
+	if maxBytes <= 0 || origLen <= maxBytes {
+		return s, false, origLen
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut], true, origLen
+}
+
+type rawFullToolCall struct {
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args"`
+}
+
+type rawFullStep struct {
+	StepIndex       int               `json:"step_index"`
+	Type            string            `json:"type"`
+	Source          string            `json:"source"`
+	Status          string            `json:"status"`
+	CreatedAt       string            `json:"created_at"`
+	Model           string            `json:"model"`
+	InputTokens     int64             `json:"input_tokens"`
+	CacheReadTokens int64             `json:"cache_read_tokens"`
+	OutputTokens    int64             `json:"output_tokens"`
+	Content         string            `json:"content"`
+	Thinking        string            `json:"thinking"`
+	Error           string            `json:"error"`
+	ToolCalls       []rawFullToolCall `json:"tool_calls"`
+}
+
+// GetStepDetail lazily reads full prompt, system message, reasoning, tool call args,
+// and subsequent GENERIC tool outputs for a single step from transcript_full.jsonl
+// (falling back to transcript.jsonl).
+func (s *Store) GetStepDetail(convID string, stepIndex int, full bool) (model.StepDetailResponse, bool, error) {
+	s.mu.RLock()
+	st, ok := s.convs[convID]
+	var fallbackPath string
+	if ok {
+		fallbackPath = st.path
+	}
+	s.mu.RUnlock()
+	if !ok || fallbackPath == "" {
+		return model.StepDetailResponse{}, false, nil
+	}
+
+	logsDir := filepath.Dir(fallbackPath)
+	fullPath := filepath.Join(logsDir, "transcript_full.jsonl")
+	chosenPath := fallbackPath
+	logFile := filepath.Base(fallbackPath)
+	if info, err := os.Stat(fullPath); err == nil && !info.IsDir() {
+		chosenPath = fullPath
+		logFile = "transcript_full.jsonl"
+	}
+
+	f, err := os.Open(chosenPath)
+	if err != nil {
+		return model.StepDetailResponse{}, false, err
+	}
+	defer f.Close()
+
+	const maxFieldBytes = 200 * 1024
+	reader := bufio.NewReaderSize(f, 64*1024)
+	var matched *rawFullStep
+	var outputs []model.StepOutput
+
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
+				var rs rawFullStep
+				if err := json.Unmarshal(trimmed, &rs); err == nil {
+					if matched == nil {
+						if rs.StepIndex == stepIndex {
+							copyStep := rs
+							matched = &copyStep
+							if matched.Type != "PLANNER_RESPONSE" {
+								break
+							}
+						}
+					} else {
+						if rs.Type == "GENERIC" && len(outputs) < 12 {
+							outText := rs.Content
+							trunc := false
+							orig := len(outText)
+							if !full {
+								outText, trunc, orig = truncateUTF8(outText, maxFieldBytes)
+							}
+							outputs = append(outputs, model.StepOutput{
+								StepIndex:     rs.StepIndex,
+								Type:          rs.Type,
+								Content:       outText,
+								Truncated:     trunc,
+								OriginalBytes: orig,
+							})
+						} else {
+							break
+						}
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			return model.StepDetailResponse{}, false, readErr
+		}
+	}
+
+	if matched == nil {
+		return model.StepDetailResponse{}, false, nil
+	}
+
+	contentText := matched.Content
+	contentTrunc := false
+	contentBytes := len(contentText)
+	if !full {
+		contentText, contentTrunc, contentBytes = truncateUTF8(contentText, maxFieldBytes)
+	}
+
+	thinkingText := matched.Thinking
+	thinkingTrunc := false
+	thinkingBytes := len(thinkingText)
+	if !full {
+		thinkingText, thinkingTrunc, thinkingBytes = truncateUTF8(thinkingText, maxFieldBytes)
+	}
+
+	var toolCalls []model.ToolCallDetail
+	if len(matched.ToolCalls) > 0 {
+		toolCalls = make([]model.ToolCallDetail, 0, len(matched.ToolCalls))
+		for _, tc := range matched.ToolCalls {
+			toolCalls = append(toolCalls, model.ToolCallDetail{
+				Name: tc.Name,
+				Args: tc.Args,
+			})
+		}
+	}
+
+	return model.StepDetailResponse{
+		ConvID:            convID,
+		StepIndex:         matched.StepIndex,
+		Type:              matched.Type,
+		Source:            matched.Source,
+		Status:            matched.Status,
+		Model:             matched.Model,
+		CreatedAt:         parseTimestamp(matched.CreatedAt),
+		InputTokens:       matched.InputTokens,
+		CacheReadTokens:   matched.CacheReadTokens,
+		OutputTokens:      matched.OutputTokens,
+		Content:           contentText,
+		ContentTruncated:  contentTrunc,
+		ContentBytes:      contentBytes,
+		Thinking:          thinkingText,
+		ThinkingTruncated: thinkingTrunc,
+		ThinkingBytes:     thinkingBytes,
+		Error:             matched.Error,
+		ToolCalls:         toolCalls,
+		ToolOutputs:       outputs,
+		LogFile:           logFile,
+	}, true, nil
 }

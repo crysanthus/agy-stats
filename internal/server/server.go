@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,6 +73,7 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("GET /api/summary", s.handleSummary)
 	s.mux.HandleFunc("GET /api/conversations", s.handleConversations)
 	s.mux.HandleFunc("GET /api/conversations/{id}", s.handleConversationDetail)
+	s.mux.HandleFunc("GET /api/conversations/{id}/steps/{stepIndex}", s.handleStepDetail)
 	s.mux.HandleFunc("GET /api/tools", s.handleTools)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 
@@ -123,6 +125,31 @@ func (s *Server) handleConversationDetail(w http.ResponseWriter, r *http.Request
 	res, ok := s.store.GetConversationDetail(id)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "conversation not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStepDetail(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing conversation id"})
+		return
+	}
+	stepStr := strings.TrimSpace(r.PathValue("stepIndex"))
+	stepIdx, err := strconv.Atoi(stepStr)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid step index"})
+		return
+	}
+	full := r.URL.Query().Get("full") == "true"
+	res, ok, err := s.store.GetStepDetail(id, stepIdx, full)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "step not found"})
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

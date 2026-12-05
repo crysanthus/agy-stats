@@ -22,7 +22,7 @@ This file provides repository context, architectural invariants, and verificatio
 1. **Read-only SQLite access:** Always open `conversation_summaries.db` with `mode=ro&_pragma=busy_timeout(2000)` via `modernc.org/sqlite` (`CGO_ENABLED=0`). Never write to or lock Antigravity's database.
 2. **Large JSONL lines:** `transcript.jsonl` lines frequently exceed 64 KB (`content` / `thinking` fields). Always use `bufio.Reader.ReadBytes('\n')` — never `bufio.Scanner`.
 3. **Partial-line safety during live tailing:** When `ReadBytes('\n')` returns `io.EOF` without a trailing `\n`, do **not** advance `offset` past that incomplete line; wait for the next flush.
-4. **Memory discipline:** Drop `content` and `thinking` text on parse. Retain only step metadata, token counts, tool names, and truncated error messages (<= 200 chars).
+4. **Memory discipline:** Drop full `content` and `thinking` text during startup/tailing. Retain only step metadata, token counts, tool names, truncated error messages (<= 200 chars), and short `<= 110`-char previews for `USER_INPUT`, `SYSTEM_MESSAGE`, and `CHECKPOINT`. Full step payloads (`transcript_full.jsonl`) are read lazily on demand via `Store.GetStepDetail` (always validating `convID` against `s.convs`).
 5. **Frontend Web Standards:**
    - Keep zero external runtime JS/CSS dependencies so the binary works completely offline.
    - Maintain `color-scheme: light dark` on `:root` with `@media (prefers-color-scheme: dark)` + `@supports (color: light-dark(...))` fallbacks. Never animate `scrollbar-color`.

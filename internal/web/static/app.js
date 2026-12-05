@@ -10,6 +10,9 @@
     search: '',
     rollup: true,
     openConvId: null,
+    stepFilter: 'all',
+    expandedSteps: new Map(),
+    lastDetail: null,
     summary: null,
     conversations: [],
     tools: [],
@@ -203,6 +206,9 @@
   convDialogCloseBtn.addEventListener('click', () => convDialog.close());
   convDialog.addEventListener('close', () => {
     state.openConvId = null;
+    state.stepFilter = 'all';
+    state.expandedSteps.clear();
+    state.lastDetail = null;
   });
 
   // --- Data Fetching ---
@@ -583,11 +589,17 @@
 
   // --- Conversation Dig-Deep Dialog ---
   async function openConversationDetail(id) {
+    const isNewConv = state.openConvId !== id;
     state.openConvId = id;
+    if (isNewConv) {
+      state.stepFilter = 'all';
+      state.expandedSteps.clear();
+      state.lastDetail = null;
+    }
     if (!convDialog.open) {
       convDialog.showModal();
     }
-    await loadConversationDetail(id, true);
+    await loadConversationDetail(id, isNewConv);
   }
 
   async function loadConversationDetail(id, showLoading) {
@@ -599,13 +611,259 @@
     }
     try {
       const detail = await fetchJSON(`/api/conversations/${encodeURIComponent(id)}`);
-      renderConversationDetail(detail);
+      state.lastDetail = detail;
+      renderConversationDetail(detail, !showLoading);
     } catch (err) {
       convDialogBody.innerHTML = `<div class="empty-state">Failed to load conversation: ${esc(err.message)}</div>`;
     }
   }
 
-  function renderConversationDetail(detail) {
+  function matchesStepFilter(st, filter) {
+    switch (filter) {
+      case 'user':
+        return st.type === 'USER_INPUT';
+      case 'system':
+        return st.type === 'SYSTEM_MESSAGE';
+      case 'model':
+        return st.type === 'PLANNER_RESPONSE';
+      case 'events':
+        return st.type === 'CHECKPOINT' || st.type === 'ERROR_MESSAGE';
+      default:
+        return true;
+    }
+  }
+
+  function formatBytes(n) {
+    const val = Number(n) || 0;
+    if (val >= 1024 * 1024) return (val / (1024 * 1024)).toFixed(1) + ' MB';
+    if (val >= 1024) return (val / 1024).toFixed(1) + ' KB';
+    return val + ' B';
+  }
+
+  function prettyArgs(raw) {
+    if (raw === undefined || raw === null) return '';
+    if (typeof raw === 'string') return raw;
+    try {
+      return JSON.stringify(raw, null, 2);
+    } catch {
+      return String(raw);
+    }
+  }
+
+  function stepTypeBadge(type) {
+    switch (type) {
+      case 'USER_INPUT':
+        return '<span class="badge badge-user">USER_INPUT</span>';
+      case 'SYSTEM_MESSAGE':
+        return '<span class="badge badge-sys">SYSTEM_MESSAGE</span>';
+      case 'CHECKPOINT':
+        return '<span class="badge badge-warn">CHECKPOINT</span>';
+      case 'ERROR_MESSAGE':
+        return '<span class="badge badge-err">ERROR_MESSAGE</span>';
+      default:
+        return `<span class="badge">${esc(type)}</span>`;
+    }
+  }
+
+  function renderStepInspectorContent(convId, stepIndex, entry) {
+    if (!entry || entry.loading) {
+      return '<div class="inspector-loading muted">Loading full step payload from transcript…</div>';
+    }
+    if (entry.error) {
+      return `<div class="inspector-loading badge-err">Failed to load step #${stepIndex}: ${esc(entry.error)}</div>`;
+    }
+    const d = entry.data;
+    const anyTrunc = Boolean(
+      d.contentTruncated ||
+      d.thinkingTruncated ||
+      (d.toolOutputs || []).some((o) => o.truncated)
+    );
+
+    const copyItems = [];
+    const registerCopy = (text) => {
+      const idx = copyItems.length;
+      copyItems.push(text);
+      return idx;
+    };
+
+    const metaBits = [
+      `<strong>Step #${d.stepIndex}</strong>`,
+      stepTypeBadge(d.type),
+      d.source ? `<span class="badge">source: ${esc(d.source)}</span>` : '',
+      d.model ? `<span class="badge">${esc(d.model)}</span>` : '',
+      d.logFile ? `<span class="badge">${esc(d.logFile)}</span>` : '',
+      d.createdAt ? `<span class="muted">${fmtTime(d.createdAt)}</span>` : '',
+    ].filter(Boolean).join(' ');
+
+    const loadFullBtn = anyTrunc
+      ? `<button type="button" class="btn-ghost btn-sm" data-load-full="${stepIndex}">Load Full Untruncated</button>`
+      : '';
+
+    let bodyHtml = '';
+    if (d.content) {
+      const cid = registerCopy(d.content);
+      const label = d.type === 'USER_INPUT'
+        ? 'User Prompt'
+        : d.type === 'SYSTEM_MESSAGE'
+          ? 'System Message'
+          : d.type === 'CHECKPOINT'
+            ? 'Compaction Checkpoint Summary'
+            : 'Content';
+      const truncNote = d.contentTruncated
+        ? ` <span class="badge badge-warn">showing 200 KB of ${formatBytes(d.contentBytes)}</span>`
+        : `<span class="muted">${formatBytes(d.contentBytes)}</span>`;
+      bodyHtml += `
+        <div class="inspector-section">
+          <div class="inspector-section-head">
+            <span>${label} ${truncNote}</span>
+            <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+          </div>
+          <pre class="inspector-pre">${esc(d.content)}</pre>
+        </div>
+      `;
+    }
+
+    if (d.error) {
+      const cid = registerCopy(d.error);
+      bodyHtml += `
+        <div class="inspector-section">
+          <div class="inspector-section-head">
+            <span class="badge badge-err">Error Payload</span>
+            <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+          </div>
+          <pre class="inspector-pre inspector-err">${esc(d.error)}</pre>
+        </div>
+      `;
+    }
+
+    if (d.thinking) {
+      const cid = registerCopy(d.thinking);
+      const truncNote = d.thinkingTruncated
+        ? ` <span class="badge badge-warn">showing 200 KB of ${formatBytes(d.thinkingBytes)}</span>`
+        : `<span class="muted">${formatBytes(d.thinkingBytes)}</span>`;
+      bodyHtml += `
+        <details class="inspector-details">
+          <summary>Thinking / Reasoning ${truncNote}</summary>
+          <div class="inspector-section">
+            <div class="inspector-section-head">
+              <span class="muted">Model reasoning trace</span>
+              <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+            </div>
+            <pre class="inspector-pre">${esc(d.thinking)}</pre>
+          </div>
+        </details>
+      `;
+    }
+
+    if (d.toolCalls?.length) {
+      const callsHtml = d.toolCalls.map((tc) => {
+        const argsStr = prettyArgs(tc.args);
+        const cid = argsStr ? registerCopy(argsStr) : -1;
+        return `
+          <div class="inspector-tool-card">
+            <div class="inspector-section-head">
+              <code>${esc(tc.name)}</code>
+              ${cid >= 0 ? `<button type="button" class="btn-copy" data-copy-idx="${cid}">Copy Args</button>` : ''}
+            </div>
+            ${argsStr ? `<pre class="inspector-pre">${esc(argsStr)}</pre>` : '<div class="muted">No arguments</div>'}
+          </div>
+        `;
+      }).join('');
+      bodyHtml += `
+        <div class="inspector-section">
+          <div class="inspector-section-head"><span>Tool Calls (${d.toolCalls.length})</span></div>
+          <div class="inspector-tool-list">${callsHtml}</div>
+        </div>
+      `;
+    }
+
+    if (d.toolOutputs?.length) {
+      const outsHtml = d.toolOutputs.map((out) => {
+        const cid = registerCopy(out.content || '');
+        const truncNote = out.truncated
+          ? ` <span class="badge badge-warn">showing 200 KB of ${formatBytes(out.originalBytes)}</span>`
+          : `<span class="muted">${formatBytes(out.originalBytes)}</span>`;
+        return `
+          <div class="inspector-tool-card">
+            <div class="inspector-section-head">
+              <span>Step #${out.stepIndex} (${esc(out.type)}) ${truncNote}</span>
+              <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+            </div>
+            <pre class="inspector-pre">${esc(out.content)}</pre>
+          </div>
+        `;
+      }).join('');
+      bodyHtml += `
+        <details class="inspector-details">
+          <summary>Tool Outputs (${d.toolOutputs.length} GENERIC step${d.toolOutputs.length === 1 ? '' : 's'})</summary>
+          <div class="inspector-tool-list">${outsHtml}</div>
+        </details>
+      `;
+    }
+
+    if (!bodyHtml) {
+      bodyHtml = '<div class="muted">No additional content, thinking, or tool payloads logged on this step.</div>';
+    }
+
+    return {
+      html: `
+        <div class="step-inspector-panel">
+          <div class="inspector-head">
+            <div class="badge-row">${metaBits}</div>
+            ${loadFullBtn}
+          </div>
+          ${bodyHtml}
+        </div>
+      `,
+      copyItems,
+    };
+  }
+
+  function wireInspectorControls(panelEl, convId, stepIndex, copyItems) {
+    for (const btn of panelEl.querySelectorAll('[data-copy-idx]')) {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const text = copyItems[Number(btn.dataset.copyIdx)] ?? '';
+        try {
+          await navigator.clipboard.writeText(text);
+          const orig = btn.textContent;
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = orig; }, 1200);
+        } catch {
+          btn.textContent = 'Copy failed';
+        }
+      });
+    }
+    const fullBtn = panelEl.querySelector('[data-load-full]');
+    if (fullBtn) {
+      fullBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fetchAndExpandStep(convId, stepIndex, true);
+      });
+    }
+  }
+
+  async function fetchAndExpandStep(convId, stepIndex, full) {
+    state.expandedSteps.set(stepIndex, { loading: true });
+    if (state.lastDetail) {
+      renderConversationDetail(state.lastDetail, true);
+    }
+    try {
+      const qs = full ? '?full=true' : '';
+      const data = await fetchJSON(`/api/conversations/${encodeURIComponent(convId)}/steps/${stepIndex}${qs}`);
+      if (state.openConvId !== convId) return;
+      state.expandedSteps.set(stepIndex, { loading: false, data });
+    } catch (err) {
+      if (state.openConvId !== convId) return;
+      state.expandedSteps.set(stepIndex, { loading: false, error: err.message });
+    }
+    if (state.lastDetail) {
+      renderConversationDetail(state.lastDetail, true);
+    }
+  }
+
+  function renderConversationDetail(detail, preserveScroll) {
+    const prevScroll = preserveScroll ? convDialogBody.scrollTop : 0;
     const sum = detail.summary || {};
     const m = sum.meta || {};
     const d = sum.direct || {};
@@ -688,8 +946,40 @@
       `
       : '';
 
-    const timelineRows = [...steps].reverse().slice(0, 250).map((st) => {
+    const counts = {
+      all: steps.length,
+      user: steps.filter((s) => s.type === 'USER_INPUT').length,
+      system: steps.filter((s) => s.type === 'SYSTEM_MESSAGE').length,
+      model: steps.filter((s) => s.type === 'PLANNER_RESPONSE').length,
+      events: steps.filter((s) => s.type === 'CHECKPOINT' || s.type === 'ERROR_MESSAGE').length,
+    };
+
+    const filterDefs = [
+      ['all', `All (${counts.all})`],
+      ['user', `User Prompts (${counts.user})`],
+      ['system', `System Messages (${counts.system})`],
+      ['model', `Model Steps (${counts.model})`],
+      ['events', `Compactions & Errors (${counts.events})`],
+    ];
+
+    const filterBarHtml = `
+      <div class="step-filter-bar" role="group" aria-label="Filter conversation steps">
+        ${filterDefs.map(([key, label]) => `
+          <button type="button" class="step-filter-btn ${state.stepFilter === key ? 'is-active' : ''}" data-step-filter="${key}">${esc(label)}</button>
+        `).join('')}
+      </div>
+    `;
+
+    const visibleSteps = [...steps]
+      .filter((st) => matchesStepFilter(st, state.stepFilter))
+      .reverse()
+      .slice(0, 250);
+
+    const inspectorCopyMap = new Map();
+    const timelineRows = visibleSteps.map((st) => {
+      const expanded = state.expandedSteps.has(st.stepIndex);
       const tools = (st.tools || []).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
+      const preview = st.preview ? `<span class="step-preview" title="${esc(st.preview)}">${esc(st.preview)}</span>` : '';
       const note = st.errorMsg
         ? `<span class="badge badge-err">${esc(st.errorMsg)}</span>`
         : st.type === 'CHECKPOINT'
@@ -697,26 +987,42 @@
           : st.nextFreshDelta > 0
             ? `<span class="muted">+${fmtTok(st.nextFreshDelta)} bloat next</span>`
             : '';
+
+      let inspectorRow = '';
+      if (expanded) {
+        const rendered = renderStepInspectorContent(m.id, st.stepIndex, state.expandedSteps.get(st.stepIndex));
+        if (typeof rendered === 'string') {
+          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="9"><div class="step-inspector-panel">${rendered}</div></td></tr>`;
+        } else {
+          inspectorCopyMap.set(st.stepIndex, rendered.copyItems);
+          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="9">${rendered.html}</td></tr>`;
+        }
+      }
+
       return `
-        <tr>
-          <td class="num">#${st.stepIndex}</td>
-          <td>${esc(st.type)}</td>
+        <tr class="step-row ${expanded ? 'is-expanded' : ''}" data-step-index="${st.stepIndex}" tabindex="0" aria-expanded="${expanded}">
+          <td class="num"><span class="step-caret" aria-hidden="true">${expanded ? '▾' : '▸'}</span> #${st.stepIndex}</td>
+          <td>${stepTypeBadge(st.type)}</td>
           <td>${esc(st.model || '—')}</td>
           <td class="num c-fresh">${fmtTok(st.inputTokens)}</td>
           <td class="num c-cache">${fmtTok(st.cacheReadTokens)}</td>
           <td class="num c-out">${fmtTok(st.outputTokens)}</td>
           <td class="num">${fmtTok(st.contextSize)}</td>
-          <td><div class="tool-pills">${tools}${note}</div></td>
+          <td><div class="tool-pills">${tools}${note}${preview}</div></td>
           <td class="num">${fmtTimeShort(st.createdAt)}</td>
         </tr>
+        ${inspectorRow}
       `;
     }).join('');
 
     const timelineHtml = `
       <div class="card table-card">
+        <div class="timeline-head">
+          ${filterBarHtml}
+        </div>
         <div class="table-wrap" tabindex="0">
           <table>
-            <caption class="table-caption">Step-by-step timeline (newest first, up to 250 steps shown)</caption>
+            <caption class="table-caption">Step-by-step timeline (newest first, up to 250 steps shown) — click any step to inspect full prompts, system messages, reasoning, and tool payloads</caption>
             <thead>
               <tr>
                 <th scope="col" class="num">Step</th>
@@ -726,11 +1032,11 @@
                 <th scope="col" class="num">Cache</th>
                 <th scope="col" class="num">Output</th>
                 <th scope="col" class="num">Context</th>
-                <th scope="col">Actions / Notes</th>
+                <th scope="col">Actions / Preview</th>
                 <th scope="col" class="num">Time</th>
               </tr>
             </thead>
-            <tbody>${timelineRows || '<tr><td colspan="9" class="empty-state">No steps recorded.</td></tr>'}</tbody>
+            <tbody>${timelineRows || '<tr><td colspan="9" class="empty-state">No steps match this filter.</td></tr>'}</tbody>
           </table>
         </div>
       </div>
@@ -738,8 +1044,43 @@
 
     convDialogBody.innerHTML = parentHtml + kpiHtml + ctxChartHtml + childrenHtml + toolsHtml + timelineHtml;
 
+    if (preserveScroll) {
+      convDialogBody.scrollTop = prevScroll;
+    }
+
     for (const btn of convDialogBody.querySelectorAll('[data-open-conv]')) {
       btn.addEventListener('click', () => openConversationDetail(btn.dataset.openConv));
+    }
+
+    for (const btn of convDialogBody.querySelectorAll('[data-step-filter]')) {
+      btn.addEventListener('click', () => {
+        state.stepFilter = btn.dataset.stepFilter;
+        renderConversationDetail(detail, true);
+      });
+    }
+
+    for (const row of convDialogBody.querySelectorAll('tr.step-row')) {
+      const toggleStep = () => {
+        const sIdx = Number(row.dataset.stepIndex);
+        if (state.expandedSteps.has(sIdx)) {
+          state.expandedSteps.delete(sIdx);
+          renderConversationDetail(detail, true);
+        } else {
+          fetchAndExpandStep(m.id, sIdx, false);
+        }
+      };
+      row.addEventListener('click', toggleStep);
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleStep();
+        }
+      });
+    }
+
+    for (const inspRow of convDialogBody.querySelectorAll('tr.step-inspector-row')) {
+      const sIdx = Number(inspRow.dataset.inspectorFor);
+      wireInspectorControls(inspRow, m.id, sIdx, inspectorCopyMap.get(sIdx) || []);
     }
   }
 

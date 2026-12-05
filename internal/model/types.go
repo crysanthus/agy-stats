@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // TokenTotals aggregates token counts and cache hit rate across steps.
 type TokenTotals struct {
@@ -47,6 +50,7 @@ type StepRecord struct {
 	Tools           []string  `json:"tools,omitempty"`
 	NextFreshDelta  int64     `json:"nextFreshDelta"`
 	ErrorMsg        string    `json:"errorMsg,omitempty"`
+	Preview         string    `json:"preview,omitempty"`
 }
 
 // ConversationMeta represents conversation metadata from conversation_summaries.db.
@@ -202,4 +206,43 @@ type ConversationDetailResponse struct {
 type ToolsResponse struct {
 	Version uint64     `json:"version"`
 	Tools   []ToolStat `json:"tools"`
+}
+
+// ToolCallDetail holds a single tool invocation's name and raw JSON arguments.
+type ToolCallDetail struct {
+	Name string          `json:"name"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// StepOutput holds the output from a GENERIC step immediately following a PLANNER_RESPONSE.
+type StepOutput struct {
+	StepIndex     int    `json:"stepIndex"`
+	Type          string `json:"type"`
+	Content       string `json:"content"`
+	Truncated     bool   `json:"truncated,omitempty"`
+	OriginalBytes int    `json:"originalBytes,omitempty"`
+}
+
+// StepDetailResponse is the payload for GET /api/conversations/{id}/steps/{stepIndex}.
+type StepDetailResponse struct {
+	ConvID            string           `json:"convId"`
+	StepIndex         int              `json:"stepIndex"`
+	Type              string           `json:"type"`
+	Source            string           `json:"source"`
+	Status            string           `json:"status"`
+	Model             string           `json:"model,omitempty"`
+	CreatedAt         time.Time        `json:"createdAt"`
+	InputTokens       int64            `json:"inputTokens"`
+	CacheReadTokens   int64            `json:"cacheReadTokens"`
+	OutputTokens      int64            `json:"outputTokens"`
+	Content           string           `json:"content,omitempty"`
+	ContentTruncated  bool             `json:"contentTruncated,omitempty"`
+	ContentBytes      int              `json:"contentBytes,omitempty"`
+	Thinking          string           `json:"thinking,omitempty"`
+	ThinkingTruncated bool             `json:"thinkingTruncated,omitempty"`
+	ThinkingBytes     int              `json:"thinkingBytes,omitempty"`
+	Error             string           `json:"error,omitempty"`
+	ToolCalls         []ToolCallDetail `json:"toolCalls,omitempty"`
+	ToolOutputs       []StepOutput     `json:"toolOutputs,omitempty"`
+	LogFile           string           `json:"logFile"`
 }

@@ -203,3 +203,94 @@ func TestNextFreshDeltaResetsAcrossUserInputAndSubagentRollup(t *testing.T) {
 		t.Fatalf("expected 1 rolled-up top-level conversation, got %+v", convs.Conversations)
 	}
 }
+
+func TestGetStepDetailOnDemand(t *testing.T) {
+	dir := setupTestDataDir(t)
+	now := time.Now().UTC()
+	ts := now.Add(-2 * time.Minute).Format(time.RFC3339)
+
+	compactLines := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"` + ts + `","content":"<USER_REQUEST>\nshort\n</USER_REQUEST>"}`,
+		`{"step_index":1,"type":"SYSTEM_MESSAGE","source":"SYSTEM","created_at":"` + ts + `","content":"<SYSTEM_MESSAGE>\ntruncated sys\n</SYSTEM_MESSAGE>","truncated_fields":["content"]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","source":"MODEL","created_at":"` + ts + `","model":"gemini-4-neon-high","input_tokens":400,"cache_read_tokens":100,"output_tokens":50,"thinking":"short thought","tool_calls":[{"name":"read_file","args":{"Path":"/tmp/a.txt"}}]}`,
+		`{"step_index":3,"type":"GENERIC","source":"MODEL","created_at":"` + ts + `","content":"file contents here"}`,
+	}, "\n") + "\n"
+
+	writeTranscript(t, dir, "parent-1", compactLines)
+
+	// Write transcript_full.jsonl with a >220 KB system message and untruncated thinking.
+	hugeSys := "<SYSTEM_MESSAGE>\n" + strings.Repeat("S", 220*1024) + "\n</SYSTEM_MESSAGE>"
+	fullUser, _ := json.Marshal(map[string]any{
+		"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "created_at": ts,
+		"content": "<USER_REQUEST>\nInspect my prompts cleanly\n</USER_REQUEST>",
+	})
+	fullSys, _ := json.Marshal(map[string]any{
+		"step_index": 1, "type": "SYSTEM_MESSAGE", "source": "SYSTEM", "created_at": ts,
+		"content": hugeSys,
+	})
+	fullPlan, _ := json.Marshal(map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "source": "MODEL", "created_at": ts,
+		"model": "gemini-4-neon-high", "input_tokens": 400, "cache_read_tokens": 100, "output_tokens": 50,
+		"thinking": "Full reasoning trace from transcript_full",
+		"tool_calls": []map[string]any{{"name": "read_file", "args": map[string]string{"Path": "/tmp/a.txt"}}},
+	})
+	fullGen, _ := json.Marshal(map[string]any{
+		"step_index": 3, "type": "GENERIC", "source": "MODEL", "created_at": ts,
+		"content": "Full GENERIC output from transcript_full",
+	})
+	fullPath := filepath.Join(dir, "brain", "parent-1", ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.WriteFile(fullPath, []byte(string(fullUser)+"\n"+string(fullSys)+"\n"+string(fullPlan)+"\n"+string(fullGen)+"\n"), 0o644); err != nil {
+		t.Fatalf("write transcript_full.jsonl: %v", err)
+	}
+
+	st, err := New(dir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+
+	detail, ok := st.GetConversationDetail("parent-1")
+	if !ok {
+		t.Fatalf("expected parent-1 detail")
+	}
+	if len(detail.Steps) != 3 {
+		t.Fatalf("expected 3 timeline steps (USER_INPUT, SYSTEM_MESSAGE, PLANNER_RESPONSE), got %d", len(detail.Steps))
+	}
+	if detail.Steps[1].Type != "SYSTEM_MESSAGE" || detail.Steps[1].Preview == "" {
+		t.Fatalf("expected SYSTEM_MESSAGE with non-empty preview, got %+v", detail.Steps[1])
+	}
+
+	// Verify truncated read (full=false) on >200KB SYSTEM_MESSAGE
+	sysStep, found, err := st.GetStepDetail("parent-1", 1, false)
+	if err != nil || !found {
+		t.Fatalf("GetStepDetail sys found=%v err=%v", found, err)
+	}
+	if sysStep.LogFile != "transcript_full.jsonl" || !sysStep.ContentTruncated || len(sysStep.Content) != 200*1024 {
+		t.Fatalf("unexpected truncated sys step: log=%s trunc=%v len=%d", sysStep.LogFile, sysStep.ContentTruncated, len(sysStep.Content))
+	}
+
+	// Verify untruncated read (full=true)
+	sysFull, found, err := st.GetStepDetail("parent-1", 1, true)
+	if err != nil || !found || sysFull.ContentTruncated || len(sysFull.Content) != len(hugeSys) {
+		t.Fatalf("unexpected full sys step: found=%v err=%v trunc=%v len=%d", found, err, sysFull.ContentTruncated, len(sysFull.Content))
+	}
+
+	// Verify PLANNER_RESPONSE pulls thinking, tool_calls args, and immediately following GENERIC output
+	planStep, found, err := st.GetStepDetail("parent-1", 2, false)
+	if err != nil || !found {
+		t.Fatalf("GetStepDetail plan found=%v err=%v", found, err)
+	}
+	if planStep.Thinking != "Full reasoning trace from transcript_full" {
+		t.Fatalf("unexpected thinking: %q", planStep.Thinking)
+	}
+	if len(planStep.ToolCalls) != 1 || planStep.ToolCalls[0].Name != "read_file" || !strings.Contains(string(planStep.ToolCalls[0].Args), "/tmp/a.txt") {
+		t.Fatalf("unexpected toolCalls: %+v", planStep.ToolCalls)
+	}
+	if len(planStep.ToolOutputs) != 1 || planStep.ToolOutputs[0].Content != "Full GENERIC output from transcript_full" {
+		t.Fatalf("unexpected toolOutputs: %+v", planStep.ToolOutputs)
+	}
+
+	// Path traversal / unknown ID must return found=false without touching disk
+	if _, found, err := st.GetStepDetail("../../etc", 0, false); err != nil || found {
+		t.Fatalf("expected traversal convID rejected, found=%v err=%v", found, err)
+	}
+}

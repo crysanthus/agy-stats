@@ -31,7 +31,8 @@ Google Antigravity stores per-step token telemetry locally in `transcript.jsonl`
 - **Live Telemetry (SSE + `fsnotify`):** Incrementally tails `brain/*/.system_generated/logs/transcript.jsonl` by byte offset and monitors SQLite WAL updates without locking Antigravity.
 - **Rolling Quota Windows:** Tracks **Last 5 Hours**, **Last 24 Hours**, **Last 7 Days**, and **All Time** totals across **Fresh Input**, **Cache Read**, **Output**, and **Cache Hit %**, plus live 5-minute burn rate (`tok/m`).
 - **Surface, Model & Project Breakdowns:** Separates Antigravity App vs. Antigravity CLI (`agy`), model variants, and workspaces/projects with interactive cross-filtering.
-- **Dig-Deep Conversation Inspector:** Click any conversation to inspect direct vs. rolled-up subagent totals, a **Context Window Growth** SVG chart (marking `CHECKPOINT` compactions and `ERROR_MESSAGE` events), child subagents, and a step-by-step timeline.
+- **Dig-Deep Conversation Inspector:** Click any conversation to inspect direct vs. rolled-up subagent totals, a **Context Window Growth** SVG chart (marking `CHECKPOINT` compactions and `ERROR_MESSAGE` events), child subagents, and a filterable step-by-step timeline.
+- **On-Demand Step Inspector:** Filter steps by `User Prompts`, `System Messages`, `Model Steps`, or `Compactions & Errors`, and click any step to lazily inspect full `USER_INPUT` prompts, runtime `SYSTEM_MESSAGE` payloads, `CHECKPOINT` summaries, model `thinking`, `tool_calls` arguments, and `GENERIC` tool outputs from `transcript_full.jsonl` with zero baseline RAM overhead.
 - **Actions & Tool Context Bloat:** Ranks tools (`run_command`, `read_file`, `edit_file`, `exit_plan_mode`, `webview_browser`, etc.) by call count and **Context Bloat** (fresh `input_tokens` added on the immediately following model step).
 - **Zero-Runtime-Dependency Web UI:** Embedded via `go:embed`, adaptive light/dark theme (`prefers-color-scheme` + `light-dark()`), accessible sortable tables, and native `<dialog>` modal.
 
@@ -150,6 +151,7 @@ make build-all
 | `GET /api/summary?range=5h\|24h\|7d\|30d\|all&surface=&model=&project=` | Rolling windows, breakdowns, time series, top tools, and live snapshot |
 | `GET /api/conversations?range=...&rollup=true\|false&q=...` | Filtered conversation summaries |
 | `GET /api/conversations/{id}` | Deep-dive step timeline, context growth, child subagents, and per-conversation tools |
+| `GET /api/conversations/{id}/steps/{stepIndex}?full=false\|true` | Lazily read full `USER_INPUT`, `SYSTEM_MESSAGE`, `thinking`, `tool_calls` args, and `GENERIC` outputs from `transcript_full.jsonl` |
 | `GET /api/tools?range=...` | Ranked tool call counts and context bloat impact |
 | `GET /api/events` | Server-Sent Events stream (`event: update`) pushed on store changes |
 
