@@ -14,7 +14,7 @@ This file provides repository context, architectural invariants, and verificatio
 - `internal/store/store_test.go` — Unit tests for partial-line tailing, >64 KB lines, truncation resets, `NextFreshDelta` attribution, and subagent rollups.
 - `internal/watcher/watcher.go` — `fsnotify` watcher with 250 ms debouncing and a 2-second reconciliation ticker.
 - `internal/server/server.go` — Go 1.22+ `http.ServeMux` API + `/api/events` SSE handler.
-- `internal/web/web.go` & `internal/web/static/{index.html,styles.css,app.js}` — Embedded zero-dependency web dashboard.
+- `internal/web/web.go` & `internal/web/static/{index.html,styles.css,app.js,logo.svg,favicon.svg,favicon.ico}` — Embedded zero-dependency web dashboard, logo, and favicons.
 - `Makefile` & `scripts/build.sh` — Cross-platform build scripts for Linux, Windows, and macOS.
 
 ## Critical Invariants (Do Not Break)

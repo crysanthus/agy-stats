@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="fBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="fStar" x1="8" y1="8" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="55%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#fBg)" stroke="#94a3b8" stroke-opacity="0.3" stroke-width="2"/>
+
+  <!-- Bold Gemini 4-point star for crisp 16x16 readability -->
+  <path d="M22 8C22 15.8 28.2 22 36 22C28.2 22 22 28.2 22 36C22 28.2 15.8 22 8 22C15.8 22 22 15.8 22 8Z" fill="url(#fStar)"/>
+
+  <!-- Bold ascending stats bars -->
+  <rect x="13" y="40" width="10" height="13" rx="2.5" fill="#2dd4bf"/>
+  <rect x="27" y="30" width="10" height="23" rx="2.5" fill="#60a5fa"/>
+  <rect x="41" y="18" width="10" height="35" rx="2.5" fill="#fbbf24"/>
+</svg>

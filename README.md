@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="agy-stats logo" width="84" height="84">
+</p>
+
 # agy-stats
 
 A lightweight, single-binary Go telemetry dashboard for **Google Antigravity** (`~/.gemini/antigravity`) with real-time Server-Sent Events (SSE) updates, rolling quota window summaries, and step-by-step action/context inspection.
