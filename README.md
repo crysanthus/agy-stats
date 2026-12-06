@@ -62,6 +62,7 @@ go run ./cmd/agy-stats --once
 | `--addr` | `127.0.0.1:7331` | HTTP listen address |
 | `--data-dir` | `~/.gemini/antigravity` | Path to the local Antigravity data directory |
 | `--once` | `false` | Print a one-shot summary table to stdout and exit |
+| `--pricing-file` | `""` | Optional JSON file overriding per-1M-token model pricing (USD) |
 | `--open` | `true` | Open the dashboard in your default browser on startup (`--open=false` to skip) |
 | `--auto-exit` | `true` | Automatically shut down after the last browser tab closes (`--auto-exit=false` to keep running) |
 | `--exit-grace` | `5s` | Grace period after the last tab disconnects before shutting down (allows page reloads) |
@@ -140,9 +141,35 @@ make build-all
 | **Context Size** | `input_tokens + cache_read_tokens` at that step |
 | **Cache Hit %** | `cache_read_tokens / (input_tokens + cache_read_tokens)` |
 | **Context Bloat** | Fresh `input_tokens` of the immediately following `PLANNER_RESPONSE` (before any `USER_INPUT` or `CHECKPOINT`), split evenly when multiple tools run in one step |
+| **Est. Cost & Cache Saved** | Estimated API-equivalent USD using published per-1M-token rates (`Fresh Input + Cache Read + Output`), plus savings vs. uncached input (`cache_read_tokens × (inputRate - cacheRate) / 1e6`) |
 | **Subagent Rollup** | Groups child conversations (`nesting_depth > 0`) via `parent_conversation_id` into their parent thread |
 
-> **Note:** Official quota percentages are enforced server-side by Google Antigravity and are not stored locally in plaintext. `agy-stats` mirrors the 5-hour and 7-day rolling windows using your exact local token counts.
+> **Note:** Official quota percentages are enforced server-side by Google Antigravity and are not stored locally in plaintext. Estimated USD costs reflect API-equivalent consumption pricing rather than flat-rate subscription billing (Pro/Ultra/Free); legacy pre-Nov 21, 2026 steps without a logged model name are marked unpriced.
+
+#### Built-in Default Pricing (USD per 1M Tokens)
+
+| Model Family | Fresh Input | Cache Read | Output (incl. thinking) |
+| --- | ---: | ---: | ---: |
+| `gemini-4-neon` | `$3.00` | `$0.15` | `$15.00` |
+| `gemini-4-carbon` | `$4.00` | `$0.20` | `$20.00` |
+| `gemini-4-hydrogen` | `$1.50` | `$0.075` | `$7.50` |
+| `gemini-3.8-flash` / `3.7-flash` | `$0.75` | `$0.075` | `$3.75` |
+| `claude-opus-5-5` | `$4.00` | `$0.20` | `$20.00` |
+| `claude-sonnet-5-5` | `$2.00` | `$0.10` | `$10.00` |
+
+Override or add model families via `--pricing-file rates.json`:
+
+```json
+{
+  "rates": {
+    "gemini-3.8-flash": {
+      "inputPerMillion": 1.50,
+      "cacheReadPerMillion": 0.15,
+      "outputPerMillion": 7.50
+    }
+  }
+}
+```
 
 ---
 
@@ -156,6 +183,7 @@ make build-all
 | `GET /api/conversations/{id}` | Deep-dive step timeline, context growth, child subagents, and per-conversation tools |
 | `GET /api/conversations/{id}/steps/{stepIndex}?full=false\|true` | Lazily read full `USER_INPUT`, `SYSTEM_MESSAGE`, `thinking`, `tool_calls` args, and `GENERIC` outputs from `transcript_full.jsonl` |
 | `GET /api/tools?range=...` | Ranked tool call counts and context bloat impact |
+| `GET /api/pricing` | Active per-1M-token USD pricing catalog, source, and disclaimer |
 | `GET /api/events` | Server-Sent Events stream (`event: update`) pushed on store changes |
 
 ---

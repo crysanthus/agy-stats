@@ -9,6 +9,7 @@
     tab: 'overview',
     search: '',
     rollup: true,
+    chartMode: 'tokens',
     openConvId: null,
     stepFilter: 'all',
     expandedSteps: new Map(),
@@ -38,6 +39,7 @@
   const activeAgentsBtn = document.getElementById('activeAgentsBtn');
   const activeAgentsText = document.getElementById('activeAgentsText');
   const burnRatePill = document.getElementById('burnRatePill');
+  const ratesBtn = document.getElementById('ratesBtn');
 
   const filterSurface = document.getElementById('filterSurface');
   const filterModel = document.getElementById('filterModel');
@@ -54,6 +56,10 @@
   const convDialogBadges = document.getElementById('convDialogBadges');
   const convDialogBody = document.getElementById('convDialogBody');
   const convDialogCloseBtn = document.getElementById('convDialogCloseBtn');
+  const ratesDialog = document.getElementById('ratesDialog');
+  const ratesDialogSubtitle = document.getElementById('ratesDialogSubtitle');
+  const ratesDialogBody = document.getElementById('ratesDialogBody');
+  const ratesDialogCloseBtn = document.getElementById('ratesDialogCloseBtn');
 
   function fmtTok(n) {
     const val = Number(n) || 0;
@@ -67,6 +73,21 @@
   function fmtPct(ratio) {
     const p = (Number(ratio) || 0) * 100;
     return p.toFixed(1) + '%';
+  }
+
+  function fmtUSD(amount, prefix = '~$') {
+    const val = Number(amount) || 0;
+    if (val === 0) return '$0.00';
+    if (val < 0.01) return prefix + val.toFixed(4);
+    if (val < 1) return prefix + val.toFixed(3);
+    return prefix + val.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function fmtRateUSD(amount) {
+    const val = Number(amount) || 0;
+    if (val === 0) return '$0.00';
+    if (val < 0.1) return '$' + val.toFixed(3);
+    return '$' + val.toFixed(2);
   }
 
   function fmtTime(iso) {
@@ -188,22 +209,27 @@
   initSortableTable('toolsTable', 'toolsTableStatus');
 
   // --- Light-dismiss dialog fallback ---
-  if (!('closedBy' in HTMLDialogElement.prototype)) {
-    convDialog.addEventListener('click', (event) => {
-      if (event.target !== convDialog) return;
-      const rect = convDialog.getBoundingClientRect();
+  function wireLightDismiss(dlg) {
+    if (!dlg || 'closedBy' in HTMLDialogElement.prototype) return;
+    dlg.addEventListener('click', (event) => {
+      if (event.target !== dlg) return;
+      const rect = dlg.getBoundingClientRect();
       const inside =
         rect.top <= event.clientY &&
         event.clientY <= rect.top + rect.height &&
         rect.left <= event.clientX &&
         event.clientX <= rect.left + rect.width;
       if (!inside) {
-        convDialog.close();
+        dlg.close();
       }
     });
   }
 
+  wireLightDismiss(convDialog);
+  wireLightDismiss(ratesDialog);
+
   convDialogCloseBtn.addEventListener('click', () => convDialog.close());
+  ratesDialogCloseBtn.addEventListener('click', () => ratesDialog.close());
   convDialog.addEventListener('close', () => {
     state.openConvId = null;
     state.stepFilter = 'all';
@@ -260,7 +286,8 @@
 
     const totalRate = Math.round(live.tokensPerMin5m || 0);
     const freshRate = Math.round(live.freshPerMin5m || 0);
-    burnRatePill.textContent = `${fmtTok(totalRate)} tok/m (${fmtTok(freshRate)} fresh)`;
+    const costPerHr = live.estCostPerHour5m || 0;
+    burnRatePill.textContent = `${fmtTok(totalRate)} tok/m (${fmtTok(freshRate)} fresh) · ${fmtUSD(costPerHr)}/hr`;
   }
 
   function syncFilterSelects(options) {
@@ -294,23 +321,33 @@
 
   function renderOverview(summary) {
     const ft = summary.filteredTotals || {};
+    const ftCost = ft.cost || {};
     const noteParts = [
       `${summary.conversations || 0} conversations`,
       `${exactFmt.format(ft.steps || 0)} model steps`,
-      `${fmtTok(ft.totalTokens || 0)} tokens in range`,
+      `${fmtTok(ft.totalTokens || 0)} tokens (${fmtUSD(ftCost.totalUsd || 0)} est.)`,
     ];
     document.getElementById('filteredMetaNote').textContent = noteParts.join(' · ');
 
     const cardsEl = document.getElementById('rollingCards');
     cardsEl.innerHTML = (summary.rollingWindows || []).map((w) => {
       const t = w.tokens || {};
+      const c = t.cost || {};
+      const unpricedNote = c.unpricedSteps > 0 ? ` (${c.unpricedSteps} legacy steps unpriced)` : '';
+      const costTip = `Fresh ${fmtUSD(c.inputUsd, '$')} · Cache ${fmtUSD(c.cacheReadUsd, '$')} · Output ${fmtUSD(c.outputUsd, '$')}${unpricedNote}`;
       return `
         <article class="card kpi-card">
           <div class="kpi-label">
             <span>${esc(w.label)}</span>
             <span>${exactFmt.format(t.steps || 0)} steps</span>
           </div>
-          <div class="kpi-value" title="${exactFmt.format(t.totalTokens || 0)} total tokens">${fmtTok(t.totalTokens)}</div>
+          <div class="kpi-value-row">
+            <div class="kpi-value" title="${exactFmt.format(t.totalTokens || 0)} total tokens">${fmtTok(t.totalTokens)}</div>
+            <div class="kpi-cost-group" title="${esc(costTip)}">
+              <span class="kpi-cost">${fmtUSD(c.totalUsd)}</span>
+              <span class="kpi-saved">saved ${fmtUSD(c.cacheSavedUsd, '$')}</span>
+            </div>
+          </div>
           <div class="kpi-subgrid">
             <div>
               <span class="kpi-sub-label">Fresh Input</span>
@@ -337,6 +374,16 @@
 
   function renderTimeChart(series) {
     const wrap = document.getElementById('timeChartWrap');
+    const isCost = state.chartMode === 'cost';
+    const titleEl = document.getElementById('chartTitle');
+    const subEl = document.getElementById('chartSubtitle');
+    if (titleEl) titleEl.textContent = isCost ? 'Estimated API Cost Over Time' : 'Token Usage Over Time';
+    if (subEl) {
+      subEl.textContent = isCost
+        ? 'Estimated USD across fresh input, cached prefix reads, and output tokens'
+        : 'Fresh input, cached prefix reads, and output tokens';
+    }
+
     if (!series.length) {
       wrap.innerHTML = '<div class="empty-state">No token activity in the selected window/filters.</div>';
       return;
@@ -344,17 +391,17 @@
 
     const width = 960;
     const height = 220;
-    const padL = 52;
+    const padL = 56;
     const padR = 16;
     const padT = 14;
     const padB = 34;
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
 
-    const maxTotal = Math.max(
-      1,
-      ...series.map((b) => (b.inputTokens || 0) + (b.cacheReadTokens || 0) + (b.outputTokens || 0))
-    );
+    const bucketVal = (b) => isCost
+      ? (b.totalUsd || 0)
+      : (b.inputTokens || 0) + (b.cacheReadTokens || 0) + (b.outputTokens || 0);
+    const maxTotal = Math.max(isCost ? 0.001 : 1, ...series.map(bucketVal));
 
     const stepW = plotW / series.length;
     const barW = Math.max(4, Math.min(28, stepW * 0.68));
@@ -362,25 +409,32 @@
     const yTicks = [0, 0.5, 1].map((frac) => {
       const y = padT + plotH * (1 - frac);
       const val = maxTotal * frac;
+      const lbl = isCost ? fmtUSD(val, '$') : fmtTok(val);
       return `
         <line x1="${padL}" y1="${y.toFixed(1)}" x2="${width - padR}" y2="${y.toFixed(1)}" stroke="currentColor" stroke-opacity="0.12" />
-        <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="currentColor" fill-opacity="0.65">${fmtTok(val)}</text>
+        <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10.5" fill="currentColor" fill-opacity="0.65">${esc(lbl)}</text>
       `;
     }).join('');
 
     const labelEvery = Math.max(1, Math.ceil(series.length / 8));
     const bars = series.map((b, i) => {
       const x = padL + i * stepW + (stepW - barW) / 2;
-      const total = (b.inputTokens || 0) + (b.cacheReadTokens || 0) + (b.outputTokens || 0);
-      const hOut = ((b.outputTokens || 0) / maxTotal) * plotH;
-      const hFresh = ((b.inputTokens || 0) / maxTotal) * plotH;
-      const hCache = ((b.cacheReadTokens || 0) / maxTotal) * plotH;
+      const vOut = isCost ? (b.outputUsd || 0) : (b.outputTokens || 0);
+      const vFresh = isCost ? (b.inputUsd || 0) : (b.inputTokens || 0);
+      const vCache = isCost ? (b.cacheReadUsd || 0) : (b.cacheReadTokens || 0);
+      const total = bucketVal(b);
+
+      const hOut = (vOut / maxTotal) * plotH;
+      const hFresh = (vFresh / maxTotal) * plotH;
+      const hCache = (vCache / maxTotal) * plotH;
 
       const yCache = padT + plotH - hCache;
       const yFresh = yCache - hFresh;
       const yOut = yFresh - hOut;
 
-      const tip = `${b.label}: ${exactFmt.format(total)} total (${exactFmt.format(b.inputTokens)} fresh, ${exactFmt.format(b.cacheReadTokens)} cache, ${exactFmt.format(b.outputTokens)} out, ${b.steps} steps)`;
+      const tip = isCost
+        ? `${b.label}: ${fmtUSD(b.totalUsd)} (${fmtUSD(b.inputUsd, '$')} fresh, ${fmtUSD(b.cacheReadUsd, '$')} cache, ${fmtUSD(b.outputUsd, '$')} out, ${b.steps} steps)`
+        : `${b.label}: ${exactFmt.format(total)} total (${exactFmt.format(b.inputTokens)} fresh, ${exactFmt.format(b.cacheReadTokens)} cache, ${exactFmt.format(b.outputTokens)} out, ${b.steps} steps)`;
       const xLabel = (i % labelEvery === 0 || i === series.length - 1)
         ? `<text x="${(x + barW / 2).toFixed(1)}" y="${height - 10}" text-anchor="middle" font-size="10.5" fill="currentColor" fill-opacity="0.65">${esc(b.label)}</text>`
         : '';
@@ -397,7 +451,7 @@
     }).join('');
 
     wrap.innerHTML = `
-      <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Token usage stacked bar chart">
+      <svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${isCost ? 'Estimated cost stacked bar chart' : 'Token usage stacked bar chart'}">
         ${yTicks}
         ${bars}
       </svg>
@@ -413,17 +467,19 @@
     const maxTok = Math.max(1, ...items.map((i) => i.tokens?.totalTokens || 0));
     el.innerHTML = items.slice(0, 12).map((item) => {
       const t = item.tokens || {};
+      const c = t.cost || {};
       const total = t.totalTokens || 0;
       const wTotal = (total / maxTok) * 100;
       const wFresh = total > 0 ? (t.inputTokens / total) * wTotal : 0;
       const wCache = total > 0 ? (t.cacheReadTokens / total) * wTotal : 0;
       const wOut = total > 0 ? (t.outputTokens / total) * wTotal : 0;
+      const costStr = c.totalUsd > 0 ? ` · ${fmtUSD(c.totalUsd)}` : '';
 
       return `
         <div class="breakdown-item" role="button" tabindex="0" data-filter-key="${esc(filterKey)}" data-filter-val="${esc(item.key)}" title="Click to filter by ${esc(item.label)}">
           <div class="breakdown-row">
             <span class="breakdown-name">${esc(item.label)}</span>
-            <span class="breakdown-meta">${fmtTok(total)} · ${fmtPct(item.share)} · ${item.conversations} convs</span>
+            <span class="breakdown-meta">${fmtTok(total)}${costStr} · ${fmtPct(item.share)} · ${item.conversations} convs</span>
           </div>
           <div class="bar-track">
             <span class="bar-seg-fresh" style="width:${wFresh.toFixed(2)}%"></span>
@@ -461,15 +517,17 @@
     convCountNote.textContent = `${list.length} conversation${list.length === 1 ? '' : 's'}`;
 
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No conversations match your current filters.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" class="empty-state">No conversations match your current filters.</td></tr>';
       return;
     }
 
     tbody.innerHTML = list.map((c) => {
       const m = c.meta || {};
       const r = c.rollup || {};
+      const rc = r.cost || {};
       const title = m.title || (m.agentName ? `Subagent: ${m.agentName}` : m.id);
       const lastEpoch = c.lastStepAt ? new Date(c.lastStepAt).getTime() || 0 : 0;
+      const costTip = `Fresh ${fmtUSD(rc.inputUsd, '$')} · Cache ${fmtUSD(rc.cacheReadUsd, '$')} · Output ${fmtUSD(rc.outputUsd, '$')} · Saved ${fmtUSD(rc.cacheSavedUsd, '$')}`;
 
       const badges = [];
       if (m.isRunning) badges.push('<span class="badge badge-run">RUNNING</span>');
@@ -492,6 +550,7 @@
           <td class="num c-fresh" data-value="${r.inputTokens || 0}" title="${exactFmt.format(r.inputTokens || 0)}">${fmtTok(r.inputTokens)}</td>
           <td class="num c-cache" data-value="${r.cacheReadTokens || 0}" title="${exactFmt.format(r.cacheReadTokens || 0)}">${fmtTok(r.cacheReadTokens)}</td>
           <td class="num c-out" data-value="${r.outputTokens || 0}" title="${exactFmt.format(r.outputTokens || 0)}">${fmtTok(r.outputTokens)}</td>
+          <td class="num c-cost" data-value="${rc.totalUsd || 0}" title="${esc(costTip)}">${rc.totalUsd > 0 ? fmtUSD(rc.totalUsd) : '—'}</td>
           <td class="num" data-value="${c.peakContext || 0}" title="${exactFmt.format(c.peakContext || 0)}">${fmtTok(c.peakContext)}</td>
           <td class="num" data-value="${r.cacheHitRate || 0}">${fmtPct(r.cacheHitRate)}</td>
           <td class="num" data-value="${r.steps || 0}">${exactFmt.format(r.steps || 0)}</td>
@@ -516,13 +575,13 @@
     const statusEl = document.getElementById('toolsTableStatus');
 
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">No tool calls recorded for current filters.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No tool calls recorded for current filters.</td></tr>';
       return;
     }
 
     tbody.innerHTML = list.map((t) => {
       const topLinks = (t.topConversations || []).slice(0, 3).map((ref) => `
-        <button type="button" class="tool-link" data-conv-id="${esc(ref.id)}" title="${esc(ref.title)} (${ref.calls} calls, +${exactFmt.format(ref.contextBloat)} bloat)">
+        <button type="button" class="tool-link" data-conv-id="${esc(ref.id)}" title="${esc(ref.title)} (${ref.calls} calls, +${exactFmt.format(ref.contextBloat)} bloat, ${fmtUSD(ref.bloatCostUsd)})">
           ${esc(ref.title.slice(0, 26))}${ref.title.length > 26 ? '…' : ''} (${ref.calls})
         </button>
       `).join('');
@@ -535,6 +594,7 @@
           <td class="num c-out" data-value="${t.outputTokens || 0}" title="${exactFmt.format(t.outputTokens || 0)}">${fmtTok(t.outputTokens)}</td>
           <td class="num c-fresh" data-value="${t.contextBloat || 0}" title="${exactFmt.format(t.contextBloat || 0)}">${fmtTok(t.contextBloat)}</td>
           <td class="num" data-value="${t.avgBloatPerCall || 0}">${fmtTok(t.avgBloatPerCall)}</td>
+          <td class="num c-cost" data-value="${t.bloatCostUsd || 0}" title="Avg ${fmtUSD(t.avgBloatCostUsd)} / call">${t.bloatCostUsd > 0 ? fmtUSD(t.bloatCostUsd) : '—'}</td>
           <td><div class="tool-pills">${topLinks || '<span class="muted">—</span>'}</div></td>
         </tr>
       `;
@@ -576,7 +636,7 @@
           </div>
           <div class="live-tokens">
             <div><span class="c-fresh">+${fmtTok(ev.inputTokens)}</span> · <span class="c-cache">${fmtTok(ev.cacheReadTokens)}</span> · <span class="c-out">${fmtTok(ev.outputTokens)}</span></div>
-            <div class="muted">ctx ${fmtTok(ev.contextSize)}</div>
+            <div class="muted">ctx ${fmtTok(ev.contextSize)}${ev.costUsd > 0 ? ` · <span class="c-cost">${fmtUSD(ev.costUsd)}</span>` : ''}</div>
           </div>
         </div>
       `;
@@ -905,11 +965,19 @@
       `
       : '';
 
+    const dc = d.cost || {};
+    const rc = r.cost || {};
     const kpiHtml = `
       <div class="kpi-grid">
         <div class="card kpi-card">
           <div class="kpi-label"><span>Direct Tokens</span><span>${exactFmt.format(d.steps || 0)} steps</span></div>
-          <div class="kpi-value">${fmtTok(d.totalTokens)}</div>
+          <div class="kpi-value-row">
+            <div class="kpi-value">${fmtTok(d.totalTokens)}</div>
+            <div class="kpi-cost-group">
+              <span class="kpi-cost">${fmtUSD(dc.totalUsd)}</span>
+              <span class="kpi-saved">saved ${fmtUSD(dc.cacheSavedUsd, '$')}</span>
+            </div>
+          </div>
           <div class="kpi-subgrid">
             <div><span class="kpi-sub-label">Fresh</span><span class="kpi-sub-val c-fresh">${fmtTok(d.inputTokens)}</span></div>
             <div><span class="kpi-sub-label">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(d.cacheReadTokens)}</span></div>
@@ -918,7 +986,13 @@
         </div>
         <div class="card kpi-card">
           <div class="kpi-label"><span>Rollup (+Subagents)</span><span>${sum.childCount || 0} children</span></div>
-          <div class="kpi-value">${fmtTok(r.totalTokens)}</div>
+          <div class="kpi-value-row">
+            <div class="kpi-value">${fmtTok(r.totalTokens)}</div>
+            <div class="kpi-cost-group">
+              <span class="kpi-cost">${fmtUSD(rc.totalUsd)}</span>
+              <span class="kpi-saved">saved ${fmtUSD(rc.cacheSavedUsd, '$')}</span>
+            </div>
+          </div>
           <div class="kpi-subgrid">
             <div><span class="kpi-sub-label">Fresh</span><span class="kpi-sub-val c-fresh">${fmtTok(r.inputTokens)}</span></div>
             <div><span class="kpi-sub-label">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(r.cacheReadTokens)}</span></div>
@@ -996,12 +1070,19 @@
       if (expanded) {
         const rendered = renderStepInspectorContent(m.id, st.stepIndex, state.expandedSteps.get(st.stepIndex));
         if (typeof rendered === 'string') {
-          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="9"><div class="step-inspector-panel">${rendered}</div></td></tr>`;
+          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="10"><div class="step-inspector-panel">${rendered}</div></td></tr>`;
         } else {
           inspectorCopyMap.set(st.stepIndex, rendered.copyItems);
-          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="9">${rendered.html}</td></tr>`;
+          inspectorRow = `<tr class="step-inspector-row" data-inspector-for="${st.stepIndex}"><td colspan="10">${rendered.html}</td></tr>`;
         }
       }
+
+      const stCost = st.cost || {};
+      const costCell = stCost.totalUsd > 0
+        ? `<span class="c-cost">${fmtUSD(stCost.totalUsd)}</span>`
+        : stCost.unpricedSteps > 0
+          ? '<span class="muted">unpriced</span>'
+          : '—';
 
       return `
         <tr class="step-row ${expanded ? 'is-expanded' : ''}" data-step-index="${st.stepIndex}" tabindex="0" aria-expanded="${expanded}">
@@ -1011,6 +1092,7 @@
           <td class="num c-fresh">${fmtTok(st.inputTokens)}</td>
           <td class="num c-cache">${fmtTok(st.cacheReadTokens)}</td>
           <td class="num c-out">${fmtTok(st.outputTokens)}</td>
+          <td class="num">${costCell}</td>
           <td class="num">${fmtTok(st.contextSize)}</td>
           <td><div class="tool-pills">${tools}${note}${preview}</div></td>
           <td class="num">${fmtTimeShort(st.createdAt)}</td>
@@ -1035,12 +1117,13 @@
                 <th scope="col" class="num">Fresh</th>
                 <th scope="col" class="num">Cache</th>
                 <th scope="col" class="num">Output</th>
+                <th scope="col" class="num">Cost</th>
                 <th scope="col" class="num">Context</th>
                 <th scope="col">Actions / Preview</th>
                 <th scope="col" class="num">Time</th>
               </tr>
             </thead>
-            <tbody>${timelineRows || '<tr><td colspan="9" class="empty-state">No steps match this filter.</td></tr>'}</tbody>
+            <tbody>${timelineRows || '<tr><td colspan="10" class="empty-state">No steps match this filter.</td></tr>'}</tbody>
           </table>
         </div>
       </div>
@@ -1206,6 +1289,60 @@
   activeAgentsBtn.addEventListener('click', () => {
     const id = activeAgentsBtn.dataset.convId;
     if (id) openConversationDetail(id);
+  });
+
+  for (const btn of document.querySelectorAll('.chart-mode-btn')) {
+    btn.addEventListener('click', () => {
+      state.chartMode = btn.dataset.chartMode === 'cost' ? 'cost' : 'tokens';
+      for (const b of document.querySelectorAll('.chart-mode-btn')) {
+        b.classList.toggle('is-active', b === btn);
+      }
+      if (state.summary) {
+        renderTimeChart(state.summary.timeSeries || []);
+      }
+    });
+  }
+
+  ratesBtn.addEventListener('click', async () => {
+    if (!ratesDialog.open) {
+      ratesDialog.showModal();
+    }
+    ratesDialogSubtitle.textContent = 'Loading active rate catalog…';
+    ratesDialogBody.innerHTML = '<div class="empty-state">Loading pricing rates…</div>';
+    try {
+      const pricing = await fetchJSON('/api/pricing');
+      ratesDialogSubtitle.textContent = `Source: ${pricing.source} · Currency: ${pricing.currency} (${pricing.unit})`;
+      const rowsHtml = (pricing.rates || []).map((r) => `
+        <tr>
+          <td><strong>${esc(r.label)}</strong><div class="muted"><code>${esc(r.family)}</code></div></td>
+          <td class="num c-fresh">${fmtRateUSD(r.inputPerMillion)}</td>
+          <td class="num c-cache">${fmtRateUSD(r.cacheReadPerMillion)}</td>
+          <td class="num c-out">${fmtRateUSD(r.outputPerMillion)}</td>
+          <td>${esc(r.notes || '—')}</td>
+        </tr>
+      `).join('');
+      ratesDialogBody.innerHTML = `
+        <div class="card">${esc(pricing.disclaimer)}</div>
+        <div class="card table-card">
+          <div class="table-wrap" tabindex="0">
+            <table style="min-inline-size: 560px">
+              <thead>
+                <tr>
+                  <th scope="col">Model Family</th>
+                  <th scope="col" class="num">Fresh Input / 1M</th>
+                  <th scope="col" class="num">Cache Read / 1M</th>
+                  <th scope="col" class="num">Output / 1M</th>
+                  <th scope="col">Notes</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      ratesDialogBody.innerHTML = `<div class="empty-state">Failed to load pricing rates: ${esc(err.message)}</div>`;
+    }
   });
 
   // --- Live SSE ---

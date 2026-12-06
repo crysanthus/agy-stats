@@ -8,8 +8,9 @@ This file provides repository context, architectural invariants, and verificatio
 
 ## Directory Layout
 
-- `cmd/agy-stats/main.go` — CLI entrypoint (`--data-dir`, `--addr`, `--once`, `--open`, `--auto-exit`, `--exit-grace`) and graceful shutdown.
-- `internal/model/types.go` — In-memory and JSON API structs (`TokenTotals`, `StepRecord`, `ConversationSummary`, `ToolStat`, `LiveSnapshot`, response DTOs).
+- `cmd/agy-stats/main.go` — CLI entrypoint (`--data-dir`, `--addr`, `--pricing-file`, `--once`, `--open`, `--auto-exit`, `--exit-grace`) and graceful shutdown.
+- `internal/pricing/pricing.go` — Built-in per-1M-token USD pricing catalog, model family normalization, cache savings math, and `--pricing-file` override loader.
+- `internal/model/types.go` — In-memory and JSON API structs (`TokenTotals`, `CostTotals`, `StepRecord`, `ConversationSummary`, `ToolStat`, `LiveSnapshot`, response DTOs).
 - `internal/store/store.go` — Read-only SQLite reader (`conversation_summaries.db`), incremental byte-offset `transcript.jsonl` tailer, aggregations, and SSE subscriber pub/sub.
 - `internal/store/store_test.go` — Unit tests for partial-line tailing, >64 KB lines, truncation resets, `NextFreshDelta` attribution, and subagent rollups.
 - `internal/watcher/watcher.go` — `fsnotify` watcher with 250 ms debouncing and a 2-second reconciliation ticker.

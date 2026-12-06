@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"agy-stats/internal/model"
 	"agy-stats/internal/store"
 	"agy-stats/internal/web"
 )
@@ -135,6 +136,7 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("GET /api/conversations/{id}", s.handleConversationDetail)
 	s.mux.HandleFunc("GET /api/conversations/{id}/steps/{stepIndex}", s.handleStepDetail)
 	s.mux.HandleFunc("GET /api/tools", s.handleTools)
+	s.mux.HandleFunc("GET /api/pricing", s.handlePricing)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
 
 	return nil
@@ -218,6 +220,29 @@ func (s *Server) handleStepDetail(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTools(w http.ResponseWriter, r *http.Request) {
 	res := s.store.GetTools(parseFilter(r))
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handlePricing(w http.ResponseWriter, r *http.Request) {
+	cat := s.store.PricingCatalog()
+	rawRates := cat.List()
+	rates := make([]model.PricingRate, 0, len(rawRates))
+	for _, rt := range rawRates {
+		rates = append(rates, model.PricingRate{
+			Family:              rt.Family,
+			Label:               rt.Label,
+			InputPerMillion:     rt.InputPerMillion,
+			CacheReadPerMillion: rt.CacheReadPerMillion,
+			OutputPerMillion:    rt.OutputPerMillion,
+			Notes:               rt.Notes,
+		})
+	}
+	writeJSON(w, http.StatusOK, model.PricingResponse{
+		Source:     cat.Source(),
+		Currency:   "USD",
+		Unit:       "per 1M tokens",
+		Disclaimer: "Estimated API-equivalent USD using published per-1M-token rates. Flat-rate plans (Pro/Ultra/Free) are billed by subscription; legacy steps without a logged model are marked unpriced.",
+		Rates:      rates,
+	})
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

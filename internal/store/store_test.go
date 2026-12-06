@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,5 +293,66 @@ func TestGetStepDetailOnDemand(t *testing.T) {
 	// Path traversal / unknown ID must return found=false without touching disk
 	if _, found, err := st.GetStepDetail("../../etc", 0, false); err != nil || found {
 		t.Fatalf("expected traversal convID rejected, found=%v err=%v", found, err)
+	}
+}
+
+func TestCostCalculationsAndRollup(t *testing.T) {
+	dir := setupTestDataDir(t)
+	now := time.Now().UTC()
+	ts := now.Add(-2 * time.Minute).Format(time.RFC3339)
+
+	// Parent:
+	// Step 1: gemini-4-neon-high ($3/1M in, $0.15/1M cache, $15/1M out), calls read_file
+	//   1,000,000 in ($3.00) + 0 cache + 100,000 out ($1.50) = $4.50
+	// Step 2: gemini-4-neon-high, 500,000 in ($1.50 bloat cost for step 1!) + 1,000,000 cache ($0.15, saved $2.85) + 0 out = $1.65
+	// Step 3: CHECKPOINT (inherits gemini-4-neon-high), 100,000 in ($0.30) + 1,000,000 cache ($0.15, saved $2.85) + 100,000 out ($1.50) = $1.95
+	// Step 4: unknown (legacy), 1000 in + 1000 cache + 100 out -> unpriced (UnpricedSteps=1)
+	parentContent := strings.Join([]string{
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"` + ts + `","model":"gemini-4-neon-high","input_tokens":1000000,"cache_read_tokens":0,"output_tokens":100000,"tool_calls":[{"name":"read_file"}]}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"` + ts + `","model":"gemini-4-neon-high","input_tokens":500000,"cache_read_tokens":1000000,"output_tokens":0}`,
+		`{"step_index":3,"type":"CHECKPOINT","created_at":"` + ts + `","input_tokens":100000,"cache_read_tokens":1000000,"output_tokens":100000}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","created_at":"` + ts + `","input_tokens":1000,"cache_read_tokens":1000,"output_tokens":100}`,
+	}, "\n") + "\n"
+
+	// Child: gemini-4-hydrogen-high ($1.50/1M in, $0.075/1M cache, $7.50/1M out)
+	//   1,000,000 in ($1.50) + 0 cache + 100,000 out ($0.75) = $2.25
+	childContent := `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"` + ts + `","model":"gemini-4-hydrogen-high","input_tokens":1000000,"cache_read_tokens":0,"output_tokens":100000}` + "\n"
+
+	writeTranscript(t, dir, "parent-1", parentContent)
+	writeTranscript(t, dir, "child-1", childContent)
+
+	st, err := New(dir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+
+	detail, ok := st.GetConversationDetail("parent-1")
+	if !ok {
+		t.Fatalf("missing parent-1")
+	}
+
+	// Direct total = $4.50 + $1.65 + $1.95 = $8.10; CacheSaved = $2.85 + $2.85 = $5.70; UnpricedSteps = 1
+	if math.Abs(detail.Summary.Direct.Cost.TotalUSD-8.10) > 1e-6 {
+		t.Fatalf("Direct.Cost.TotalUSD = %v, want 8.10", detail.Summary.Direct.Cost.TotalUSD)
+	}
+	if math.Abs(detail.Summary.Direct.Cost.CacheSavedUSD-5.70) > 1e-6 {
+		t.Fatalf("Direct.Cost.CacheSavedUSD = %v, want 5.70", detail.Summary.Direct.Cost.CacheSavedUSD)
+	}
+	if detail.Summary.Direct.Cost.UnpricedSteps != 1 {
+		t.Fatalf("Direct.Cost.UnpricedSteps = %d, want 1", detail.Summary.Direct.Cost.UnpricedSteps)
+	}
+
+	// Rollup total = $8.10 + $2.25 = $10.35
+	if math.Abs(detail.Summary.Rollup.Cost.TotalUSD-10.35) > 1e-6 {
+		t.Fatalf("Rollup.Cost.TotalUSD = %v, want 10.35", detail.Summary.Rollup.Cost.TotalUSD)
+	}
+
+	// Tool BloatCostUSD for read_file = $1.50 (step 2 input cost)
+	tools := st.GetTools(FilterParams{Range: "all"})
+	if len(tools.Tools) != 1 || tools.Tools[0].Name != "read_file" {
+		t.Fatalf("unexpected tools: %+v", tools.Tools)
+	}
+	if math.Abs(tools.Tools[0].BloatCostUSD-1.50) > 1e-6 {
+		t.Fatalf("read_file BloatCostUSD = %v, want 1.50", tools.Tools[0].BloatCostUSD)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"agy-stats/internal/pricing"
 	"agy-stats/internal/server"
 	"agy-stats/internal/store"
 	"agy-stats/internal/watcher"
@@ -31,6 +32,7 @@ func main() {
 
 	dataDir := flag.String("data-dir", defaultDir, "Path to Antigravity data directory")
 	addr := flag.String("addr", "127.0.0.1:7331", "HTTP listen address")
+	pricingFile := flag.String("pricing-file", "", "Optional JSON file overriding per-1M-token model pricing (USD)")
 	once := flag.Bool("once", false, "Print a one-shot summary to stdout and exit")
 	openTab := flag.Bool("open", true, "Open the dashboard in the default browser on startup")
 	autoExit := flag.Bool("auto-exit", true, "Automatically exit when the last browser tab closes")
@@ -41,7 +43,12 @@ func main() {
 		log.Fatal("could not determine --data-dir; please specify it explicitly")
 	}
 
-	st, err := store.New(*dataDir)
+	cat, err := pricing.LoadWithOverrides(*pricingFile)
+	if err != nil {
+		log.Fatalf("load pricing: %v", err)
+	}
+
+	st, err := store.NewWithPricing(*dataDir, cat)
 	if err != nil {
 		log.Fatalf("load store from %s: %v", *dataDir, err)
 	}
@@ -145,27 +152,29 @@ func openBrowser(url string) error {
 
 func printSummaryOnce(st *store.Store) {
 	sum := st.GetSummary(store.FilterParams{Range: "all"})
-	fmt.Printf("agy-stats summary (conversations: %d, active: %d, 5m rate: %.0f tok/m)\n\n",
-		sum.Conversations, sum.Live.ActiveCount, sum.Live.TokensPerMin5m)
+	fmt.Printf("agy-stats summary (conversations: %d, active: %d, 5m rate: %.0f tok/m · ~$%.2f/hr, pricing: %s)\n\n",
+		sum.Conversations, sum.Live.ActiveCount, sum.Live.TokensPerMin5m, sum.Live.EstCostPerHour5m, st.PricingCatalog().Source())
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "WINDOW\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tCACHE HIT\tSTEPS")
+	fmt.Fprintln(tw, "WINDOW\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tCACHE HIT\tEST. COST\tCACHE SAVED\tSTEPS")
 	for _, w := range sum.RollingWindows {
 		t := w.Tokens
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%.1f%%\t%d\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%.1f%%\t%s\t%s\t%d\n",
 			w.Label, fmtTok(t.TotalTokens), fmtTok(t.InputTokens),
-			fmtTok(t.CacheReadTokens), fmtTok(t.OutputTokens), t.CacheHitRate*100, t.Steps)
+			fmtTok(t.CacheReadTokens), fmtTok(t.OutputTokens), t.CacheHitRate*100,
+			fmtUSD(t.Cost.TotalUSD), fmtUSD(t.Cost.CacheSavedUSD), t.Steps)
 	}
 	_ = tw.Flush()
 
 	if len(sum.BySurface) > 0 {
 		fmt.Println("\nBY SURFACE")
 		tw = tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "SURFACE\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tCONVS")
+		fmt.Fprintln(tw, "SURFACE\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tEST. COST\tCONVS")
 		for _, s := range sum.BySurface {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n",
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
 				s.Label, fmtTok(s.Tokens.TotalTokens), fmtTok(s.Tokens.InputTokens),
-				fmtTok(s.Tokens.CacheReadTokens), fmtTok(s.Tokens.OutputTokens), s.Conversations)
+				fmtTok(s.Tokens.CacheReadTokens), fmtTok(s.Tokens.OutputTokens),
+				fmtUSD(s.Tokens.Cost.TotalUSD), s.Conversations)
 		}
 		_ = tw.Flush()
 	}
@@ -173,14 +182,15 @@ func printSummaryOnce(st *store.Store) {
 	if len(sum.ByModel) > 0 {
 		fmt.Println("\nTOP MODELS")
 		tw = tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "MODEL\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tSTEPS")
+		fmt.Fprintln(tw, "MODEL\tTOTAL\tFRESH INPUT\tCACHE READ\tOUTPUT\tEST. COST\tSTEPS")
 		for i, m := range sum.ByModel {
 			if i >= 8 {
 				break
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n",
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
 				m.Label, fmtTok(m.Tokens.TotalTokens), fmtTok(m.Tokens.InputTokens),
-				fmtTok(m.Tokens.CacheReadTokens), fmtTok(m.Tokens.OutputTokens), m.Tokens.Steps)
+				fmtTok(m.Tokens.CacheReadTokens), fmtTok(m.Tokens.OutputTokens),
+				fmtUSD(m.Tokens.Cost.TotalUSD), m.Tokens.Steps)
 		}
 		_ = tw.Flush()
 	}
@@ -188,13 +198,23 @@ func printSummaryOnce(st *store.Store) {
 	if len(sum.TopTools) > 0 {
 		fmt.Println("\nTOP TOOLS (BY CONTEXT BLOAT)")
 		tw = tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "TOOL\tCALLS\tSTEPS\tCONTEXT BLOAT\tAVG/CALL")
+		fmt.Fprintln(tw, "TOOL\tCALLS\tSTEPS\tCONTEXT BLOAT\tAVG/CALL\tBLOAT COST")
 		for _, t := range sum.TopTools {
-			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\n",
-				t.Name, t.Calls, t.Steps, fmtTok(t.ContextBloat), fmtTok(int64(t.AvgBloatPerCall)))
+			fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\n",
+				t.Name, t.Calls, t.Steps, fmtTok(t.ContextBloat), fmtTok(int64(t.AvgBloatPerCall)), fmtUSD(t.BloatCostUSD))
 		}
 		_ = tw.Flush()
 	}
+}
+
+func fmtUSD(v float64) string {
+	if v == 0 {
+		return "$0.00"
+	}
+	if v < 0.01 {
+		return fmt.Sprintf("~$%.4f", v)
+	}
+	return fmt.Sprintf("~$%.2f", v)
 }
 
 func fmtTok(n int64) string {

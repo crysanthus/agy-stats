@@ -5,14 +5,35 @@ import (
 	"time"
 )
 
+// CostTotals holds estimated API-equivalent USD costs and cache savings.
+type CostTotals struct {
+	InputUSD      float64 `json:"inputUsd"`
+	CacheReadUSD  float64 `json:"cacheReadUsd"`
+	OutputUSD     float64 `json:"outputUsd"`
+	TotalUSD      float64 `json:"totalUsd"`
+	CacheSavedUSD float64 `json:"cacheSavedUsd"`
+	UnpricedSteps int     `json:"unpricedSteps,omitempty"`
+}
+
+// Add accumulates another CostTotals into c.
+func (c *CostTotals) Add(other CostTotals) {
+	c.InputUSD += other.InputUSD
+	c.CacheReadUSD += other.CacheReadUSD
+	c.OutputUSD += other.OutputUSD
+	c.TotalUSD += other.TotalUSD
+	c.CacheSavedUSD += other.CacheSavedUSD
+	c.UnpricedSteps += other.UnpricedSteps
+}
+
 // TokenTotals aggregates token counts and cache hit rate across steps.
 type TokenTotals struct {
-	InputTokens     int64   `json:"inputTokens"`
-	CacheReadTokens int64   `json:"cacheReadTokens"`
-	OutputTokens    int64   `json:"outputTokens"`
-	TotalTokens     int64   `json:"totalTokens"`
-	Steps           int     `json:"steps"`
-	CacheHitRate    float64 `json:"cacheHitRate"`
+	InputTokens     int64      `json:"inputTokens"`
+	CacheReadTokens int64      `json:"cacheReadTokens"`
+	OutputTokens    int64      `json:"outputTokens"`
+	TotalTokens     int64      `json:"totalTokens"`
+	Steps           int        `json:"steps"`
+	CacheHitRate    float64    `json:"cacheHitRate"`
+	Cost            CostTotals `json:"cost"`
 }
 
 // ComputeDerived updates TotalTokens and CacheHitRate from raw token counts.
@@ -32,25 +53,28 @@ func (t *TokenTotals) Add(other TokenTotals) {
 	t.CacheReadTokens += other.CacheReadTokens
 	t.OutputTokens += other.OutputTokens
 	t.Steps += other.Steps
+	t.Cost.Add(other.Cost)
 	t.ComputeDerived()
 }
 
 // StepRecord holds compact token and tool metadata for a single transcript step.
 type StepRecord struct {
-	StepIndex       int       `json:"stepIndex"`
-	ConvID          string    `json:"convId"`
-	Type            string    `json:"type"`
-	CreatedAt       time.Time `json:"createdAt"`
-	Model           string    `json:"model,omitempty"`
-	InputTokens     int64     `json:"inputTokens"`
-	CacheReadTokens int64     `json:"cacheReadTokens"`
-	OutputTokens    int64     `json:"outputTokens"`
-	ContextSize     int64     `json:"contextSize"`
-	CacheHitRate    float64   `json:"cacheHitRate"`
-	Tools           []string  `json:"tools,omitempty"`
-	NextFreshDelta  int64     `json:"nextFreshDelta"`
-	ErrorMsg        string    `json:"errorMsg,omitempty"`
-	Preview         string    `json:"preview,omitempty"`
+	StepIndex       int        `json:"stepIndex"`
+	ConvID          string     `json:"convId"`
+	Type            string     `json:"type"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	Model           string     `json:"model,omitempty"`
+	InputTokens     int64      `json:"inputTokens"`
+	CacheReadTokens int64      `json:"cacheReadTokens"`
+	OutputTokens    int64      `json:"outputTokens"`
+	ContextSize     int64      `json:"contextSize"`
+	CacheHitRate    float64    `json:"cacheHitRate"`
+	Tools           []string   `json:"tools,omitempty"`
+	NextFreshDelta  int64      `json:"nextFreshDelta"`
+	BloatCostUSD    float64    `json:"bloatCostUsd,omitempty"`
+	Cost            CostTotals `json:"cost"`
+	ErrorMsg        string     `json:"errorMsg,omitempty"`
+	Preview         string     `json:"preview,omitempty"`
 }
 
 // ConversationMeta represents conversation metadata from conversation_summaries.db.
@@ -102,15 +126,20 @@ type TimeBucket struct {
 	InputTokens     int64     `json:"inputTokens"`
 	CacheReadTokens int64     `json:"cacheReadTokens"`
 	OutputTokens    int64     `json:"outputTokens"`
+	InputUSD        float64   `json:"inputUsd"`
+	CacheReadUSD    float64   `json:"cacheReadUsd"`
+	OutputUSD       float64   `json:"outputUsd"`
+	TotalUSD        float64   `json:"totalUsd"`
 	Steps           int       `json:"steps"`
 }
 
 // ToolConvRef references a top conversation using a tool.
 type ToolConvRef struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Calls        int    `json:"calls"`
-	ContextBloat int64  `json:"contextBloat"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	Calls        int     `json:"calls"`
+	ContextBloat int64   `json:"contextBloat"`
+	BloatCostUSD float64 `json:"bloatCostUsd"`
 }
 
 // ToolStat summarizes usage and context bloat impact for a tool name.
@@ -123,6 +152,9 @@ type ToolStat struct {
 	OutputTokens     int64         `json:"outputTokens"`
 	ContextBloat     int64         `json:"contextBloat"`
 	AvgBloatPerCall  float64       `json:"avgBloatPerCall"`
+	BloatCostUSD     float64       `json:"bloatCostUsd"`
+	AvgBloatCostUSD  float64       `json:"avgBloatCostUsd"`
+	OutputCostUSD    float64       `json:"outputCostUsd"`
 	TopConversations []ToolConvRef `json:"topConversations"`
 }
 
@@ -140,6 +172,7 @@ type LiveEvent struct {
 	CacheReadTokens int64     `json:"cacheReadTokens"`
 	OutputTokens    int64     `json:"outputTokens"`
 	ContextSize     int64     `json:"contextSize"`
+	CostUSD         float64   `json:"costUsd"`
 	CreatedAt       time.Time `json:"createdAt"`
 }
 
@@ -149,7 +182,28 @@ type LiveSnapshot struct {
 	ActiveConversations []ConversationSummary `json:"activeConversations"`
 	TokensPerMin5m      float64               `json:"tokensPerMin5m"`
 	FreshPerMin5m       float64               `json:"freshPerMin5m"`
+	EstCost5m           float64               `json:"estCost5m"`
+	EstCostPerHour5m    float64               `json:"estCostPerHour5m"`
 	RecentEvents        []LiveEvent           `json:"recentEvents"`
+}
+
+// PricingRate represents a model family's per-1M-token USD pricing for API responses.
+type PricingRate struct {
+	Family              string  `json:"family"`
+	Label               string  `json:"label"`
+	InputPerMillion     float64 `json:"inputPerMillion"`
+	CacheReadPerMillion float64 `json:"cacheReadPerMillion"`
+	OutputPerMillion    float64 `json:"outputPerMillion"`
+	Notes               string  `json:"notes,omitempty"`
+}
+
+// PricingResponse is the payload for GET /api/pricing.
+type PricingResponse struct {
+	Source     string        `json:"source"`
+	Currency   string        `json:"currency"`
+	Unit       string        `json:"unit"`
+	Disclaimer string        `json:"disclaimer"`
+	Rates      []PricingRate `json:"rates"`
 }
 
 // FilterOptions lists available filter dropdown values.

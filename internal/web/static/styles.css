@@ -232,6 +232,15 @@ body {
   background: var(--danger);
 }
 
+.pill-rates {
+  cursor: pointer;
+}
+
+.pill-rates:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 .pill-active {
   cursor: pointer;
 }
@@ -432,10 +441,78 @@ body {
   color: var(--muted);
 }
 
+.kpi-value-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .kpi-value {
   font-size: 1.6rem;
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+.kpi-cost-group {
+  text-align: right;
+}
+
+.kpi-cost {
+  display: block;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--ok);
+}
+
+.kpi-saved {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.c-cost {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.chart-head-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.chart-mode-toggle {
+  display: inline-flex;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.chart-mode-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.24rem 0.6rem;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.chart-mode-btn:hover {
+  color: var(--text);
+}
+
+.chart-mode-btn.is-active {
+  background: var(--brand);
+  color: var(--brand-contrast);
 }
 
 .kpi-subgrid {
@@ -862,7 +939,8 @@ tbody td {
 }
 
 /* Dialog */
-dialog#convDialog {
+dialog#convDialog,
+dialog#ratesDialog {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -875,7 +953,12 @@ dialog#convDialog {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
 }
 
-dialog#convDialog::backdrop {
+dialog#ratesDialog {
+  width: min(760px, 94vw);
+}
+
+dialog#convDialog::backdrop,
+dialog#ratesDialog::backdrop {
   background-color: rgba(0, 0, 0, 0.5);
   backdrop-filter: blur(2px);
 }
@@ -885,6 +968,10 @@ dialog#convDialog::backdrop {
   flex-direction: column;
   max-height: 90vh;
   height: min(88vh, 920px);
+}
+
+.dialog-shell.rates-shell {
+  height: auto;
 }
 
 .dialog-head {

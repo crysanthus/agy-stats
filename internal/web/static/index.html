@@ -29,9 +29,12 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="activeAgentsText">0 active</span>
         </button>
-        <span id="burnRatePill" class="pill pill-rate" title="Rolling 5-minute token rate (total / fresh)">
+        <span id="burnRatePill" class="pill pill-rate" title="Rolling 5-minute token &amp; estimated burn rate">
           0 tok/m
         </span>
+        <button id="ratesBtn" type="button" class="pill pill-rates" title="View active per-1M-token USD pricing rates">
+          Rates
+        </button>
       </div>
     </div>
 
@@ -88,13 +91,19 @@
       <div class="card chart-card">
         <div class="card-head">
           <div>
-            <h3>Token Usage Over Time</h3>
+            <h3 id="chartTitle">Token Usage Over Time</h3>
             <p class="muted" id="chartSubtitle">Fresh input, cached prefix reads, and output tokens</p>
           </div>
-          <div class="legend" aria-hidden="true">
-            <span class="legend-item"><i class="swatch swatch-fresh"></i>Fresh Input</span>
-            <span class="legend-item"><i class="swatch swatch-cache"></i>Cache Read</span>
-            <span class="legend-item"><i class="swatch swatch-out"></i>Output</span>
+          <div class="chart-head-right">
+            <div class="chart-mode-toggle" role="group" aria-label="Chart metric">
+              <button type="button" class="chart-mode-btn is-active" data-chart-mode="tokens">Tokens</button>
+              <button type="button" class="chart-mode-btn" data-chart-mode="cost">Est. Cost ($)</button>
+            </div>
+            <div class="legend" aria-hidden="true">
+              <span class="legend-item"><i class="swatch swatch-fresh"></i>Fresh Input</span>
+              <span class="legend-item"><i class="swatch swatch-cache"></i>Cache Read</span>
+              <span class="legend-item"><i class="swatch swatch-out"></i>Output</span>
+            </div>
           </div>
         </div>
         <div id="timeChartWrap" class="chart-wrap"></div>
@@ -172,6 +181,12 @@
                 <th scope="col" class="num" data-type="number">
                   <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
                     <span>Output</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="convTable" command="--sort" aria-description="Sortable">
+                    <span>Est. Cost</span>
                     <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
                 </th>
@@ -257,6 +272,12 @@
                     <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
                 </th>
+                <th scope="col" class="num" data-type="number">
+                  <button type="button" commandfor="toolsTable" command="--sort" aria-description="Sortable">
+                    <span>Est. Bloat Cost</span>
+                    <svg class="sort-icon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M3 4.5L6 1.5L9 4.5M3 7.5L6 10.5L9 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </th>
                 <th scope="col">Top Conversations</th>
               </tr>
             </thead>
@@ -289,6 +310,20 @@
       </div>
 
       <div id="convDialogBody" class="dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- PRICING RATES MODAL -->
+  <dialog id="ratesDialog" closedby="any" aria-labelledby="ratesDialogTitle">
+    <div class="dialog-shell rates-shell">
+      <div class="dialog-head">
+        <div class="dialog-title-wrap">
+          <h2 id="ratesDialogTitle">Model Pricing Rates (USD per 1M Tokens)</h2>
+          <p id="ratesDialogSubtitle" class="muted"></p>
+        </div>
+        <button id="ratesDialogCloseBtn" type="button" class="btn-close" aria-label="Close pricing rates">✕</button>
+      </div>
+      <div id="ratesDialogBody" class="dialog-body"></div>
     </div>
   </dialog>
 

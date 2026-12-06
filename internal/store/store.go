@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"agy-stats/internal/model"
+	"agy-stats/internal/pricing"
 	_ "modernc.org/sqlite"
 )
 
@@ -55,6 +56,7 @@ type rawStep struct {
 // conversations, steps, and SQLite metadata.
 type Store struct {
 	dataDir string
+	catalog *pricing.Catalog
 
 	mu        sync.RWMutex
 	meta      map[string]*model.ConversationMeta
@@ -66,10 +68,19 @@ type Store struct {
 	subs  map[chan uint64]struct{}
 }
 
-// New initializes a Store rooted at dataDir and loads all existing data.
+// New initializes a Store rooted at dataDir with built-in default pricing.
 func New(dataDir string) (*Store, error) {
+	return NewWithPricing(dataDir, pricing.DefaultCatalog())
+}
+
+// NewWithPricing initializes a Store rooted at dataDir using cat for cost estimation.
+func NewWithPricing(dataDir string, cat *pricing.Catalog) (*Store, error) {
+	if cat == nil {
+		cat = pricing.DefaultCatalog()
+	}
 	s := &Store{
 		dataDir: dataDir,
+		catalog: cat,
 		meta:    make(map[string]*model.ConversationMeta),
 		convs:   make(map[string]*convState),
 		subs:    make(map[chan uint64]struct{}),
@@ -78,6 +89,11 @@ func New(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// PricingCatalog returns the active pricing catalog.
+func (s *Store) PricingCatalog() *pricing.Catalog {
+	return s.catalog
 }
 
 // Version returns the monotonically increasing mutation counter.
@@ -411,7 +427,7 @@ func (s *Store) syncSingleTranscript(convID, path string) (bool, error) {
 	st.offset = newOffset
 	if len(newSteps) > 0 {
 		st.steps = append(st.steps, newSteps...)
-		recomputeNextFreshDelta(st.steps)
+		recomputeStepDerived(st.steps, s.catalog)
 	}
 	s.mu.Unlock()
 	return true, nil
@@ -485,9 +501,38 @@ func parseRawStep(convID string, raw []byte) (model.StepRecord, bool) {
 	}, true
 }
 
-func recomputeNextFreshDelta(steps []model.StepRecord) {
+func recomputeStepDerived(steps []model.StepRecord, cat *pricing.Catalog) {
+	lastModel := ""
 	for i := range steps {
 		steps[i].NextFreshDelta = 0
+		steps[i].BloatCostUSD = 0
+		steps[i].Cost = model.CostTotals{}
+
+		if steps[i].Type == "PLANNER_RESPONSE" && steps[i].Model != "" && steps[i].Model != "unknown (legacy)" {
+			lastModel = steps[i].Model
+		}
+
+		if cat != nil && stepHasTokens(steps[i]) {
+			priceModel := steps[i].Model
+			if steps[i].Type == "CHECKPOINT" && lastModel != "" {
+				priceModel = lastModel
+			}
+			inUSD, cacheUSD, outUSD, totUSD, savedUSD, priced := cat.Calculate(
+				priceModel, steps[i].InputTokens, steps[i].CacheReadTokens, steps[i].OutputTokens,
+			)
+			if priced {
+				steps[i].Cost = model.CostTotals{
+					InputUSD:      inUSD,
+					CacheReadUSD:  cacheUSD,
+					OutputUSD:     outUSD,
+					TotalUSD:      totUSD,
+					CacheSavedUSD: savedUSD,
+				}
+			} else {
+				steps[i].Cost = model.CostTotals{UnpricedSteps: 1}
+			}
+		}
+
 		if steps[i].Type != "PLANNER_RESPONSE" || len(steps[i].Tools) == 0 {
 			continue
 		}
@@ -498,6 +543,11 @@ func recomputeNextFreshDelta(steps []model.StepRecord) {
 			}
 			if t == "PLANNER_RESPONSE" {
 				steps[i].NextFreshDelta = steps[j].InputTokens
+				if cat != nil && steps[j].InputTokens > 0 {
+					if c, ok := cat.InputCost(steps[j].Model, steps[j].InputTokens); ok {
+						steps[i].BloatCostUSD = c
+					}
+				}
 				break
 			}
 		}
@@ -667,6 +717,7 @@ func stepTokenTotals(st model.StepRecord) model.TokenTotals {
 	t.InputTokens = st.InputTokens
 	t.CacheReadTokens = st.CacheReadTokens
 	t.OutputTokens = st.OutputTokens
+	t.Cost = st.Cost
 	if stepHasTokens(st) {
 		t.Steps = 1
 	}
@@ -718,8 +769,9 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 	var minMatchedTime, maxMatchedTime time.Time
 
 	type convToolAgg struct {
-		calls int
-		bloat int64
+		calls     int
+		bloat     int64
+		bloatCost float64
 	}
 	type toolAgg struct {
 		stat  model.ToolStat
@@ -728,6 +780,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 	toolsMap := make(map[string]*toolAgg)
 
 	var tokens5m, fresh5m int64
+	var cost5m float64
 	var recentEvents []model.LiveEvent
 
 	for convID, cs := range s.convs {
@@ -760,6 +813,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 			if !step.CreatedAt.IsZero() && !step.CreatedAt.Before(since5m) && hasTok {
 				tokens5m += stTok.TotalTokens
 				fresh5m += stTok.InputTokens
+				cost5m += step.Cost.TotalUSD
 			}
 
 			if hasTok || len(step.Tools) > 0 || step.Type == "ERROR_MESSAGE" {
@@ -783,6 +837,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 					CacheReadTokens: step.CacheReadTokens,
 					OutputTokens:    step.OutputTokens,
 					ContextSize:     step.ContextSize,
+					CostUSD:         step.Cost.TotalUSD,
 					CreatedAt:       step.CreatedAt,
 				})
 			}
@@ -817,6 +872,10 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 					b.InputTokens += step.InputTokens
 					b.CacheReadTokens += step.CacheReadTokens
 					b.OutputTokens += step.OutputTokens
+					b.InputUSD += step.Cost.InputUSD
+					b.CacheReadUSD += step.Cost.CacheReadUSD
+					b.OutputUSD += step.Cost.OutputUSD
+					b.TotalUSD += step.Cost.TotalUSD
 					b.Steps++
 				}
 			}
@@ -826,6 +885,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 				k := int64(len(step.Tools))
 				bloatShare := step.NextFreshDelta / k
 				rem := step.NextFreshDelta % k
+				bloatCostShare := step.BloatCostUSD / float64(k)
 				seenInStep := make(map[string]struct{}, len(step.Tools))
 				for idx, toolName := range step.Tools {
 					ta, ok := toolsMap[toolName]
@@ -842,6 +902,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 						share++
 					}
 					ta.stat.ContextBloat += share
+					ta.stat.BloatCostUSD += bloatCostShare
 					cta, ok := ta.convs[convID]
 					if !ok {
 						cta = &convToolAgg{}
@@ -849,12 +910,14 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 					}
 					cta.calls++
 					cta.bloat += share
+					cta.bloatCost += bloatCostShare
 					if _, dup := seenInStep[toolName]; !dup {
 						seenInStep[toolName] = struct{}{}
 						ta.stat.Steps++
 						ta.stat.InputTokens += step.InputTokens
 						ta.stat.CacheReadTokens += step.CacheReadTokens
 						ta.stat.OutputTokens += step.OutputTokens
+						ta.stat.OutputCostUSD += step.Cost.OutputUSD
 					}
 				}
 			}
@@ -894,6 +957,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 	for _, ta := range toolsMap {
 		if ta.stat.Calls > 0 {
 			ta.stat.AvgBloatPerCall = float64(ta.stat.ContextBloat) / float64(ta.stat.Calls)
+			ta.stat.AvgBloatCostUSD = ta.stat.BloatCostUSD / float64(ta.stat.Calls)
 		}
 		refs := make([]model.ToolConvRef, 0, len(ta.convs))
 		for cid, cta := range ta.convs {
@@ -907,6 +971,7 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 				Title:        title,
 				Calls:        cta.calls,
 				ContextBloat: cta.bloat,
+				BloatCostUSD: cta.bloatCost,
 			})
 		}
 		sort.Slice(refs, func(i, j int) bool {
@@ -974,6 +1039,8 @@ func (s *Store) GetSummary(filter FilterParams) model.SummaryResponse {
 			ActiveConversations: running,
 			TokensPerMin5m:      float64(tokens5m) / 5.0,
 			FreshPerMin5m:       float64(fresh5m) / 5.0,
+			EstCost5m:           cost5m,
+			EstCostPerHour5m:    cost5m * 12.0,
 			RecentEvents:        recentEvents,
 		},
 		Options: s.filterOptionsLocked(),
@@ -1240,6 +1307,7 @@ func (s *Store) GetConversationDetail(id string) (model.ConversationDetailRespon
 			k := int64(len(step.Tools))
 			bloatShare := step.NextFreshDelta / k
 			rem := step.NextFreshDelta % k
+			bloatCostShare := step.BloatCostUSD / float64(k)
 			seen := make(map[string]struct{}, len(step.Tools))
 			for idx, toolName := range step.Tools {
 				ts, ok := toolMap[toolName]
@@ -1253,12 +1321,14 @@ func (s *Store) GetConversationDetail(id string) (model.ConversationDetailRespon
 					share++
 				}
 				ts.ContextBloat += share
+				ts.BloatCostUSD += bloatCostShare
 				if _, dup := seen[toolName]; !dup {
 					seen[toolName] = struct{}{}
 					ts.Steps++
 					ts.InputTokens += step.InputTokens
 					ts.CacheReadTokens += step.CacheReadTokens
 					ts.OutputTokens += step.OutputTokens
+					ts.OutputCostUSD += step.Cost.OutputUSD
 				}
 			}
 		}
@@ -1268,6 +1338,7 @@ func (s *Store) GetConversationDetail(id string) (model.ConversationDetailRespon
 	for _, ts := range toolMap {
 		if ts.Calls > 0 {
 			ts.AvgBloatPerCall = float64(ts.ContextBloat) / float64(ts.Calls)
+			ts.AvgBloatCostUSD = ts.BloatCostUSD / float64(ts.Calls)
 		}
 		tools = append(tools, *ts)
 	}
@@ -1316,8 +1387,9 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 	since := rangeStartTime(filter.Range, now)
 
 	type convToolAgg struct {
-		calls int
-		bloat int64
+		calls     int
+		bloat     int64
+		bloatCost float64
 	}
 	type toolAgg struct {
 		stat  model.ToolStat
@@ -1337,6 +1409,7 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 			k := int64(len(step.Tools))
 			bloatShare := step.NextFreshDelta / k
 			rem := step.NextFreshDelta % k
+			bloatCostShare := step.BloatCostUSD / float64(k)
 			seen := make(map[string]struct{}, len(step.Tools))
 			for idx, toolName := range step.Tools {
 				ta, ok := toolsMap[toolName]
@@ -1353,6 +1426,7 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 					share++
 				}
 				ta.stat.ContextBloat += share
+				ta.stat.BloatCostUSD += bloatCostShare
 				cta, ok := ta.convs[convID]
 				if !ok {
 					cta = &convToolAgg{}
@@ -1360,12 +1434,14 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 				}
 				cta.calls++
 				cta.bloat += share
+				cta.bloatCost += bloatCostShare
 				if _, dup := seen[toolName]; !dup {
 					seen[toolName] = struct{}{}
 					ta.stat.Steps++
 					ta.stat.InputTokens += step.InputTokens
 					ta.stat.CacheReadTokens += step.CacheReadTokens
 					ta.stat.OutputTokens += step.OutputTokens
+					ta.stat.OutputCostUSD += step.Cost.OutputUSD
 				}
 			}
 		}
@@ -1375,6 +1451,7 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 	for _, ta := range toolsMap {
 		if ta.stat.Calls > 0 {
 			ta.stat.AvgBloatPerCall = float64(ta.stat.ContextBloat) / float64(ta.stat.Calls)
+			ta.stat.AvgBloatCostUSD = ta.stat.BloatCostUSD / float64(ta.stat.Calls)
 		}
 		refs := make([]model.ToolConvRef, 0, len(ta.convs))
 		for cid, cta := range ta.convs {
@@ -1388,6 +1465,7 @@ func (s *Store) GetTools(filter FilterParams) model.ToolsResponse {
 				Title:        title,
 				Calls:        cta.calls,
 				ContextBloat: cta.bloat,
+				BloatCostUSD: cta.bloatCost,
 			})
 		}
 		sort.Slice(refs, func(i, j int) bool {
