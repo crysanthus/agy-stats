@@ -14,11 +14,14 @@ A lightweight, single-binary Go telemetry dashboard for **Google Antigravity** (
 
 ## Screenshots
 
-### Overview Dashboard — Rolling Quota Windows, Time Series & Breakdowns
+### Overview Dashboard — Rolling Quota Windows, Est. Cost & Cache Savings, Time Series & Breakdowns
 ![agy-stats Overview Dashboard](docs/screenshots/overview.png)
 
-### Conversation Dig-Deep — Subagent Rollups, Context Window Growth & Step Timeline
+### Conversation Dig-Deep — Subagent Rollups, Context Window Growth, Tools & Step Timeline
 ![agy-stats Conversation Dig-Deep Modal](docs/screenshots/conversation-detail.png)
+
+### Actions & Tools Impact — Tool-Category Icons, Context Bloat & Est. Bloat Cost
+![agy-stats Actions and Tools](docs/screenshots/tools.png)
 
 ---
 
@@ -28,13 +31,14 @@ Google Antigravity stores per-step token telemetry locally in `transcript.jsonl`
 
 ### Key Features
 
-- **Live Telemetry (SSE + `fsnotify`):** Incrementally tails `brain/*/.system_generated/logs/transcript.jsonl` by byte offset and monitors SQLite WAL updates without locking Antigravity.
-- **Rolling Quota Windows:** Tracks **Last 5 Hours**, **Last 24 Hours**, **Last 7 Days**, and **All Time** totals across **Fresh Input**, **Cache Read**, **Output**, and **Cache Hit %**, plus live 5-minute burn rate (`tok/m`).
+- **Live Telemetry & Tab-Close Auto-Exit (SSE + `fsnotify`):** Incrementally tails `brain/*/.system_generated/logs/transcript.jsonl` by byte offset and monitors SQLite WAL updates without locking Antigravity. Resilient SSE (`event: ping` heartbeats + automatic reconnect on tab wake, visibility, online, and bfcache restore) keeps the server alive across idle background tab freezing and OS sleep, while `--auto-exit` shuts down only after the last open browser tab actually closes (`POST /api/client/close`).
+- **Rolling Quota Windows:** Tracks **Last 5 Hours**, **Last 24 Hours**, **Last 7 Days**, and **All Time** totals across **Fresh Input**, **Cache Read**, **Output**, and **Cache Hit %**, plus live 5-minute burn rate (`tok/m` and `~/hr`).
+- **Estimated API Cost & Cache Savings:** Computes per-1M-token USD estimates across rolling windows, a **Tokens / Est. Cost ($)** time-series chart toggle, conversations, and tool context-bloat cost, with an in-app **Pricing Rates** modal and customizable `--pricing-file` overrides.
 - **Surface, Model & Project Breakdowns:** Separates Antigravity App vs. Antigravity CLI (`agy`), model variants, and workspaces/projects with interactive cross-filtering.
 - **Dig-Deep Conversation Inspector:** Click any conversation to inspect direct vs. rolled-up subagent totals, a **Context Window Growth** SVG chart (marking `CHECKPOINT` compactions and `ERROR_MESSAGE` events), child subagents, and a filterable step-by-step timeline.
 - **On-Demand Step Inspector:** Filter steps by `User Prompts`, `System Messages`, `Model Steps`, or `Compactions & Errors`, and click any step to lazily inspect full `USER_INPUT` prompts, runtime `SYSTEM_MESSAGE` payloads, `CHECKPOINT` summaries, model `thinking`, `tool_calls` arguments, and `GENERIC` tool outputs from `transcript_full.jsonl` with zero baseline RAM overhead.
-- **Actions & Tool Context Bloat:** Ranks tools (`run_command`, `read_file`, `edit_file`, `exit_plan_mode`, `webview_browser`, etc.) by call count and **Context Bloat** (fresh `input_tokens` added on the immediately following model step).
-- **Zero-Runtime-Dependency Web UI:** Embedded via `go:embed`, adaptive light/dark theme (`prefers-color-scheme` + `light-dark()`), accessible sortable tables, and native `<dialog>` modal.
+- **Actions & Tool Context Bloat:** Ranks tools (`run_command`, `read_file`, `edit_file`, `exit_plan_mode`, `webview_browser`, etc.) by call count, **Context Bloat** (fresh `input_tokens` added on the immediately following model step), and estimated bloat cost.
+- **Zero-Runtime-Dependency Web UI:** Embedded via `go:embed`, featuring a CSS-driven 24×24 SVG icon system with compact icon-only controls/badges and hover tooltips, adaptive light/dark theme (`prefers-color-scheme` + `light-dark()`), accessible sortable tables, and native `<dialog>` modals.
 
 ---
 
@@ -65,7 +69,7 @@ go run ./cmd/agy-stats --once
 | `--pricing-file` | `""` | Optional JSON file overriding per-1M-token model pricing (USD) |
 | `--open` | `true` | Open the dashboard in your default browser on startup (`--open=false` to skip) |
 | `--auto-exit` | `true` | Automatically shut down after the last browser tab closes (`--auto-exit=false` to keep running) |
-| `--exit-grace` | `5s` | Grace period after the last tab disconnects before shutting down (allows page reloads) |
+| `--exit-grace` | `5s` | Grace period after the last browser tab closes before shutting down (allows page reloads) |
 
 ---
 
@@ -184,7 +188,8 @@ Override or add model families via `--pricing-file rates.json`:
 | `GET /api/conversations/{id}/steps/{stepIndex}?full=false\|true` | Lazily read full `USER_INPUT`, `SYSTEM_MESSAGE`, `thinking`, `tool_calls` args, and `GENERIC` outputs from `transcript_full.jsonl` |
 | `GET /api/tools?range=...` | Ranked tool call counts and context bloat impact |
 | `GET /api/pricing` | Active per-1M-token USD pricing catalog, source, and disclaimer |
-| `GET /api/events` | Server-Sent Events stream (`event: update`) pushed on store changes |
+| `GET /api/events?clientId=...` | Server-Sent Events stream (`event: update` on store changes and 25s `event: ping` heartbeats) |
+| `POST /api/client/close?clientId=...` | Signals an explicit browser tab close so `--auto-exit` ignores passive idle/sleep drops |
 
 ---
 

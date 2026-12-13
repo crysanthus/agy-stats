@@ -78,7 +78,7 @@ func main() {
 	if *autoExit {
 		autoExitDesc = exitGrace.String()
 		srv.SetIdleExit(*exitGrace, func() {
-			log.Printf("no browser tabs connected for %s; shutting down", *exitGrace)
+			log.Printf("all browser tabs closed for %s; shutting down", *exitGrace)
 			cancel()
 		})
 	}

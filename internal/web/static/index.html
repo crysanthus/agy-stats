@@ -23,58 +23,57 @@
       <div class="live-strip">
         <span id="sseStatus" class="pill pill-live" title="Real-time Server-Sent Events connection">
           <span class="dot" aria-hidden="true"></span>
-          <span id="sseStatusText">Connecting…</span>
+          <span id="sseStatusText" class="icon-start">Connecting…</span>
         </span>
-        <button id="activeAgentsBtn" type="button" class="pill pill-active" disabled title="Inspect currently running conversation">
+        <button id="activeAgentsBtn" type="button" class="pill pill-active" disabled title="0 active conversations" aria-label="0 active conversations">
           <span class="dot" aria-hidden="true"></span>
-          <span id="activeAgentsText">0 active</span>
+          <span id="activeAgentsText" class="icon-start">0</span>
         </button>
-        <span id="burnRatePill" class="pill pill-rate" title="Rolling 5-minute token &amp; estimated burn rate">
+        <span id="burnRatePill" class="pill pill-rate icon-start" title="Rolling 5-minute token &amp; estimated burn rate">
           0 tok/m
         </span>
-        <button id="ratesBtn" type="button" class="pill pill-rates" title="View active per-1M-token USD pricing rates">
-          Rates
-        </button>
+        <button id="ratesBtn" type="button" class="pill pill-rates icon" title="Model Pricing Rates (USD per 1M tokens)" aria-label="Model Pricing Rates"></button>
       </div>
     </div>
 
     <div class="controls-bar">
-      <div class="range-pills" role="group" aria-label="Time range">
-        <button type="button" class="range-btn" data-range="5h">5h</button>
-        <button type="button" class="range-btn" data-range="24h">24h</button>
-        <button type="button" class="range-btn is-active" data-range="7d">7d</button>
-        <button type="button" class="range-btn" data-range="30d">30d</button>
-        <button type="button" class="range-btn" data-range="all">All</button>
+      <div class="range-pills" role="group" aria-label="Time range" title="Time range">
+        <span class="range-icon icon ic-clock" aria-hidden="true"></span>
+        <button type="button" class="range-btn" data-range="5h" title="Last 5 hours">5h</button>
+        <button type="button" class="range-btn" data-range="24h" title="Last 24 hours">24h</button>
+        <button type="button" class="range-btn is-active" data-range="7d" title="Last 7 days">7d</button>
+        <button type="button" class="range-btn" data-range="30d" title="Last 30 days">30d</button>
+        <button type="button" class="range-btn" data-range="all" title="All time">All</button>
       </div>
 
       <div class="filter-selects">
-        <label class="select-wrap">
-          <span class="select-label">Surface</span>
-          <select id="filterSurface">
+        <label class="select-wrap" title="Filter by Surface">
+          <span class="select-icon icon ic-monitor" aria-hidden="true"></span>
+          <select id="filterSurface" aria-label="Filter by Surface">
             <option value="">All surfaces</option>
           </select>
         </label>
-        <label class="select-wrap">
-          <span class="select-label">Model</span>
-          <select id="filterModel">
+        <label class="select-wrap" title="Filter by Model">
+          <span class="select-icon icon ic-sparkles" aria-hidden="true"></span>
+          <select id="filterModel" aria-label="Filter by Model">
             <option value="">All models</option>
           </select>
         </label>
-        <label class="select-wrap">
-          <span class="select-label">Project</span>
-          <select id="filterProject">
+        <label class="select-wrap" title="Filter by Project">
+          <span class="select-icon icon ic-folder" aria-hidden="true"></span>
+          <select id="filterProject" aria-label="Filter by Project">
             <option value="">All projects</option>
           </select>
         </label>
-        <button id="resetFiltersBtn" type="button" class="btn-ghost">Reset</button>
+        <button id="resetFiltersBtn" type="button" class="btn-ghost btn-icon icon ic-reset" title="Reset all filters" aria-label="Reset all filters"></button>
       </div>
     </div>
 
     <nav class="tabs" role="tablist" aria-label="Dashboard views">
-      <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" class="tab-btn is-active">Overview</button>
-      <button type="button" role="tab" id="tab-conversations" aria-controls="panel-conversations" aria-selected="false" class="tab-btn">Conversations</button>
-      <button type="button" role="tab" id="tab-tools" aria-controls="panel-tools" aria-selected="false" class="tab-btn">Actions &amp; Tools</button>
-      <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="false" class="tab-btn">Live Feed</button>
+      <button type="button" role="tab" id="tab-overview" aria-controls="panel-overview" aria-selected="true" class="tab-btn is-active icon-start ic-dashboard">Overview</button>
+      <button type="button" role="tab" id="tab-conversations" aria-controls="panel-conversations" aria-selected="false" class="tab-btn icon-start ic-messages">Conversations</button>
+      <button type="button" role="tab" id="tab-tools" aria-controls="panel-tools" aria-selected="false" class="tab-btn icon-start ic-wrench">Actions &amp; Tools</button>
+      <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="false" class="tab-btn icon-start ic-activity">Live Feed</button>
     </nav>
   </header>
 
@@ -82,7 +81,7 @@
     <!-- OVERVIEW PANEL -->
     <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="tab-panel">
       <div class="section-head">
-        <h2>Rolling Quota Windows</h2>
+        <h2 class="icon-start ic-gauge">Rolling Quota Windows</h2>
         <span id="filteredMetaNote" class="muted"></span>
       </div>
 
@@ -91,13 +90,13 @@
       <div class="card chart-card">
         <div class="card-head">
           <div>
-            <h3 id="chartTitle">Token Usage Over Time</h3>
+            <h3 id="chartTitle" class="icon-start ic-bar-chart">Token Usage Over Time</h3>
             <p class="muted" id="chartSubtitle">Fresh input, cached prefix reads, and output tokens</p>
           </div>
           <div class="chart-head-right">
             <div class="chart-mode-toggle" role="group" aria-label="Chart metric">
-              <button type="button" class="chart-mode-btn is-active" data-chart-mode="tokens">Tokens</button>
-              <button type="button" class="chart-mode-btn" data-chart-mode="cost">Est. Cost ($)</button>
+              <button type="button" class="chart-mode-btn is-active icon ic-layers" data-chart-mode="tokens" title="Show Tokens" aria-label="Show Tokens"></button>
+              <button type="button" class="chart-mode-btn icon ic-coins" data-chart-mode="cost" title="Show Estimated Cost ($)" aria-label="Show Estimated Cost ($)"></button>
             </div>
             <div class="legend" aria-hidden="true">
               <span class="legend-item"><i class="swatch swatch-fresh"></i>Fresh Input</span>
@@ -112,21 +111,21 @@
       <div class="breakdown-grid">
         <div class="card">
           <div class="card-head">
-            <h3>By Surface / App</h3>
+            <h3 class="icon-start ic-monitor">By Surface / App</h3>
             <span class="muted">Click bar to filter</span>
           </div>
           <div id="breakdownSurface" class="breakdown-list"></div>
         </div>
         <div class="card">
           <div class="card-head">
-            <h3>By Model</h3>
+            <h3 class="icon-start ic-sparkles">By Model</h3>
             <span class="muted">Click bar to filter</span>
           </div>
           <div id="breakdownModel" class="breakdown-list"></div>
         </div>
         <div class="card">
           <div class="card-head">
-            <h3>By Project / Workspace</h3>
+            <h3 class="icon-start ic-folder">By Project / Workspace</h3>
             <span class="muted">Click bar to filter</span>
           </div>
           <div id="breakdownProject" class="breakdown-list"></div>
@@ -138,11 +137,12 @@
     <section id="panel-conversations" role="tabpanel" aria-labelledby="tab-conversations" class="tab-panel" hidden>
       <div class="panel-toolbar">
         <div class="search-wrap">
+          <span class="search-icon icon ic-search" aria-hidden="true"></span>
           <input id="convSearch" type="search" placeholder="Search conversations, projects, models, or IDs…" aria-label="Search conversations">
         </div>
-        <label class="checkbox-label">
-          <input id="convRollup" type="checkbox" checked>
-          <span>Roll up subagents into parent</span>
+        <label class="checkbox-label checkbox-pill" title="Roll up subagents into parent">
+          <input id="convRollup" type="checkbox" checked aria-label="Roll up subagents into parent">
+          <span class="icon ic-git-branch" aria-hidden="true"></span>
         </label>
         <span id="convCountNote" class="muted"></span>
       </div>
@@ -225,7 +225,7 @@
     <!-- TOOLS PANEL -->
     <section id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" class="tab-panel" hidden>
       <div class="section-head">
-        <h2>Actions &amp; Tool Impact</h2>
+        <h2 class="icon-start ic-wrench">Actions &amp; Tool Impact</h2>
         <span class="muted">Context Bloat measures fresh input tokens added on the immediately following model step</span>
       </div>
 
@@ -290,7 +290,7 @@
     <!-- LIVE FEED PANEL -->
     <section id="panel-live" role="tabpanel" aria-labelledby="tab-live" class="tab-panel" hidden>
       <div class="section-head">
-        <h2>Live Step Stream</h2>
+        <h2 class="icon-start ic-activity">Live Step Stream</h2>
         <span class="muted">Latest 30 model &amp; system steps across all surfaces (click any row to inspect)</span>
       </div>
       <div id="liveFeedList" class="live-feed-list"></div>
@@ -303,10 +303,10 @@
       <div class="dialog-head">
         <div class="dialog-title-wrap">
           <div id="convDialogBadges" class="badge-row"></div>
-          <h2 id="convDialogTitle">Conversation Details</h2>
+          <h2 id="convDialogTitle" class="icon-start ic-message-square">Conversation Details</h2>
           <p id="convDialogSubtitle" class="muted"></p>
         </div>
-        <button id="convDialogCloseBtn" type="button" class="btn-close" aria-label="Close conversation details">✕</button>
+        <button id="convDialogCloseBtn" type="button" class="btn-close icon" aria-label="Close conversation details"></button>
       </div>
 
       <div id="convDialogBody" class="dialog-body"></div>
@@ -318,10 +318,10 @@
     <div class="dialog-shell rates-shell">
       <div class="dialog-head">
         <div class="dialog-title-wrap">
-          <h2 id="ratesDialogTitle">Model Pricing Rates (USD per 1M Tokens)</h2>
+          <h2 id="ratesDialogTitle" class="icon-start ic-coins">Model Pricing Rates (USD per 1M Tokens)</h2>
           <p id="ratesDialogSubtitle" class="muted"></p>
         </div>
-        <button id="ratesDialogCloseBtn" type="button" class="btn-close" aria-label="Close pricing rates">✕</button>
+        <button id="ratesDialogCloseBtn" type="button" class="btn-close icon" aria-label="Close pricing rates"></button>
       </div>
       <div id="ratesDialogBody" class="dialog-body"></div>
     </div>

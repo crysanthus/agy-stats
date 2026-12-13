@@ -15,16 +15,21 @@ import (
 	"agy-stats/internal/web"
 )
 
+type tabState struct {
+	openConns int
+}
+
 // Server serves the embedded web dashboard and JSON/SSE telemetry APIs.
 type Server struct {
 	store *store.Store
 	mux   *http.ServeMux
 
-	clientMu      sync.Mutex
-	activeClients int
-	idleGrace     time.Duration
-	onIdleExit    func()
-	exitTimer     *time.Timer
+	clientMu   sync.Mutex
+	tabs       map[string]*tabState
+	anonConns  int
+	idleGrace  time.Duration
+	onIdleExit func()
+	exitTimer  *time.Timer
 }
 
 // New constructs an HTTP handler wired to st.
@@ -32,6 +37,7 @@ func New(st *store.Store) (*Server, error) {
 	s := &Server{
 		store: st,
 		mux:   http.NewServeMux(),
+		tabs:  make(map[string]*tabState),
 	}
 	if err := s.registerRoutes(); err != nil {
 		return nil, err
@@ -53,23 +59,53 @@ func (s *Server) SetIdleExit(grace time.Duration, onExit func()) {
 	s.onIdleExit = onExit
 }
 
-func (s *Server) onClientConnect() {
+func (s *Server) onClientConnect(clientID string) {
 	s.clientMu.Lock()
 	defer s.clientMu.Unlock()
-	s.activeClients++
+	if clientID != "" {
+		tab, ok := s.tabs[clientID]
+		if !ok {
+			tab = &tabState{}
+			s.tabs[clientID] = tab
+		}
+		tab.openConns++
+	} else {
+		s.anonConns++
+	}
 	if s.exitTimer != nil {
 		s.exitTimer.Stop()
 		s.exitTimer = nil
 	}
 }
 
-func (s *Server) onClientDisconnect() {
+func (s *Server) onClientDisconnect(clientID string) {
 	s.clientMu.Lock()
-	if s.activeClients > 0 {
-		s.activeClients--
+	defer s.clientMu.Unlock()
+	if clientID != "" {
+		if tab, ok := s.tabs[clientID]; ok && tab.openConns > 0 {
+			tab.openConns--
+		}
+		// Keep the tab registered across passive SSE drops (e.g., background throttling or sleep).
+		return
 	}
-	if s.activeClients > 0 || s.onIdleExit == nil {
-		s.clientMu.Unlock()
+	if s.anonConns > 0 {
+		s.anonConns--
+	}
+	s.maybeScheduleIdleExitLocked()
+}
+
+func (s *Server) onTabClose(clientID string) {
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	if _, ok := s.tabs[clientID]; !ok {
+		return
+	}
+	delete(s.tabs, clientID)
+	s.maybeScheduleIdleExitLocked()
+}
+
+func (s *Server) maybeScheduleIdleExitLocked() {
+	if len(s.tabs) > 0 || s.anonConns > 0 || s.onIdleExit == nil {
 		return
 	}
 	if s.exitTimer != nil {
@@ -79,13 +115,12 @@ func (s *Server) onClientDisconnect() {
 	grace := s.idleGrace
 	onExit := s.onIdleExit
 	if grace <= 0 {
-		s.clientMu.Unlock()
 		go onExit()
 		return
 	}
 	s.exitTimer = time.AfterFunc(grace, func() {
 		s.clientMu.Lock()
-		if s.activeClients != 0 || s.onIdleExit == nil {
+		if len(s.tabs) > 0 || s.anonConns > 0 || s.onIdleExit == nil {
 			s.clientMu.Unlock()
 			return
 		}
@@ -94,7 +129,6 @@ func (s *Server) onClientDisconnect() {
 		s.clientMu.Unlock()
 		cb()
 	})
-	s.clientMu.Unlock()
 }
 
 func (s *Server) registerRoutes() error {
@@ -138,8 +172,24 @@ func (s *Server) registerRoutes() error {
 	s.mux.HandleFunc("GET /api/tools", s.handleTools)
 	s.mux.HandleFunc("GET /api/pricing", s.handlePricing)
 	s.mux.HandleFunc("GET /api/events", s.handleEvents)
+	s.mux.HandleFunc("POST /api/client/close", s.handleClientClose)
 
 	return nil
+}
+
+func parseClientID(r *http.Request) string {
+	id := strings.TrimSpace(r.URL.Query().Get("clientId"))
+	if len(id) > 128 {
+		id = id[:128]
+	}
+	return id
+}
+
+func (s *Server) handleClientClose(w http.ResponseWriter, r *http.Request) {
+	if id := parseClientID(r); id != "" {
+		s.onTabClose(id)
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func parseFilter(r *http.Request) store.FilterParams {
@@ -252,8 +302,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.onClientConnect()
-	defer s.onClientDisconnect()
+	clientID := parseClientID(r)
+	s.onClientConnect(clientID)
+	defer s.onClientDisconnect(clientID)
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -262,6 +313,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	subCh, cancel := s.store.Subscribe()
 	defer cancel()
+
+	if _, err := fmt.Fprint(w, "retry: 1500\n\n"); err != nil {
+		return
+	}
 
 	sendUpdate := func(ver uint64) error {
 		sum := s.store.GetSummary(store.FilterParams{Range: "5h"})
@@ -296,7 +351,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-ping.C:
-			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+			if _, err := fmt.Fprint(w, "event: ping\ndata: {}\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()

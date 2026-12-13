@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,8 +38,17 @@ func newTestServer(t *testing.T, grace time.Duration) (*httptest.Server, *atomic
 
 func openSSE(t *testing.T, baseURL string) (*http.Response, context.CancelFunc) {
 	t.Helper()
+	return openSSEWithClient(t, baseURL, "")
+}
+
+func openSSEWithClient(t *testing.T, baseURL, clientID string) (*http.Response, context.CancelFunc) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/events", nil)
+	u := baseURL + "/api/events"
+	if clientID != "" {
+		u += "?clientId=" + url.QueryEscape(clientID)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		cancel()
 		t.Fatalf("NewRequest: %v", err)
@@ -141,5 +151,115 @@ func TestAutoExitWaitsForLastOfMultipleTabs(t *testing.T) {
 	case <-done:
 	case <-time.After(1500 * time.Millisecond):
 		t.Fatalf("timed out waiting for auto-exit after all tabs closed")
+	}
+}
+
+func closeTab(t *testing.T, baseURL, clientID string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/api/client/close?clientId="+url.QueryEscape(clientID), nil)
+	if err != nil {
+		t.Fatalf("NewRequest closeTab: %v", err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/client/close: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 No Content from /api/client/close, got %d", resp.StatusCode)
+	}
+}
+
+func TestTabIdleDisconnectDoesNotAutoExit(t *testing.T) {
+	ts, calls, done := newTestServer(t, 120*time.Millisecond)
+	resp, cancel := openSSEWithClient(t, ts.URL, "tab-1")
+
+	// Simulate passive SSE drop (tab frozen/throttled or sleep) without closing tab.
+	cancel()
+	_ = resp.Body.Close()
+
+	time.Sleep(240 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("expected 0 exit calls on passive SSE disconnect, got %d", calls.Load())
+	}
+
+	// Tab wakes up and reconnects SSE.
+	resp2, cancel2 := openSSEWithClient(t, ts.URL, "tab-1")
+	time.Sleep(150 * time.Millisecond)
+	if calls.Load() != 0 {
+		cancel2()
+		_ = resp2.Body.Close()
+		t.Fatalf("expected 0 exit calls after tab SSE reconnect, got %d", calls.Load())
+	}
+
+	// Explicit tab close triggers exit after grace period.
+	closeTab(t, ts.URL, "tab-1")
+	cancel2()
+	_ = resp2.Body.Close()
+
+	select {
+	case <-done:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatalf("timed out waiting for auto-exit after explicit tab close")
+	}
+}
+
+func TestTabCloseAutoExitAndReloadCancel(t *testing.T) {
+	ts, calls, done := newTestServer(t, 120*time.Millisecond)
+	resp1, cancel1 := openSSEWithClient(t, ts.URL, "tab-1")
+
+	// Beacon arrives before SSE EOF (common during pagehide).
+	closeTab(t, ts.URL, "tab-1")
+	cancel1()
+	_ = resp1.Body.Close()
+
+	// Page reload opens a new tabId within grace period.
+	time.Sleep(30 * time.Millisecond)
+	resp2, cancel2 := openSSEWithClient(t, ts.URL, "tab-2")
+
+	time.Sleep(220 * time.Millisecond)
+	if calls.Load() != 0 {
+		cancel2()
+		_ = resp2.Body.Close()
+		t.Fatalf("expected auto-exit cancelled on reload, got %d calls", calls.Load())
+	}
+
+	closeTab(t, ts.URL, "tab-2")
+	cancel2()
+	_ = resp2.Body.Close()
+
+	select {
+	case <-done:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatalf("timed out waiting for auto-exit after reloaded tab closed")
+	}
+}
+
+func TestTabCloseWaitsForIdleSiblingTab(t *testing.T) {
+	ts, calls, done := newTestServer(t, 120*time.Millisecond)
+	resp1, cancel1 := openSSEWithClient(t, ts.URL, "tab-1")
+	resp2, cancel2 := openSSEWithClient(t, ts.URL, "tab-2")
+
+	// tab-1 goes idle/frozen and drops SSE without closing.
+	cancel1()
+	_ = resp1.Body.Close()
+
+	// tab-2 is explicitly closed while tab-1 is still open in the background.
+	closeTab(t, ts.URL, "tab-2")
+	cancel2()
+	_ = resp2.Body.Close()
+
+	time.Sleep(220 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("expected no exit while sibling tab-1 is still open, got %d", calls.Load())
+	}
+
+	// Now tab-1 is closed.
+	closeTab(t, ts.URL, "tab-1")
+
+	select {
+	case <-done:
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatalf("timed out waiting for auto-exit after sibling tab closed")
 	}
 }

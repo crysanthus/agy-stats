@@ -113,6 +113,55 @@
       .replaceAll("'", '&#39;');
   }
 
+  function surfaceIconClass(surface) {
+    return /cli/i.test(surface || '') ? 'ic-terminal' : 'ic-monitor';
+  }
+
+  function modelIconClass(model) {
+    const m = String(model || '').toLowerCase();
+    if (m === 'compaction') return 'ic-archive';
+    if (m.includes('gemini')) return 'ic-sparkles';
+    return 'ic-cpu';
+  }
+
+  function projectIconClass(project) {
+    return !project || project === 'No Workspace' ? 'ic-folder-off' : 'ic-folder';
+  }
+
+  function windowIconClass(key) {
+    switch (key) {
+      case '5h': return 'ic-timer';
+      case '24h': return 'ic-clock';
+      case '7d': return 'ic-calendar';
+      default: return 'ic-layers';
+    }
+  }
+
+  function toolIconClass(name) {
+    const n = String(name || '').toLowerCase();
+    if (/run_command|command|terminal|bash|exec|manage_task/.test(n)) return 'ic-terminal';
+    if (/edit_file|write_|replace_file|multi_replace/.test(n)) return 'ic-file-edit';
+    if (/read_file|view_file|view_code|read_terminal/.test(n)) return 'ic-file-text';
+    if (/browser|url|search_web/.test(n)) return 'ic-globe';
+    if (/grep|find_|search|list_/.test(n)) return 'ic-search';
+    if (/subagent|swarm|workflow|send_message/.test(n)) return 'ic-git-branch';
+    if (/plan|step|focus|question|notify/.test(n)) return 'ic-list-checks';
+    if (/schedule|timer/.test(n)) return 'ic-clock';
+    if (/image/.test(n)) return 'ic-image';
+    return 'ic-wrench';
+  }
+
+  function stepTypeIconClass(type) {
+    switch (type) {
+      case 'USER_INPUT': return 'ic-user';
+      case 'SYSTEM_MESSAGE': return 'ic-settings';
+      case 'PLANNER_RESPONSE': return 'ic-sparkles';
+      case 'CHECKPOINT': return 'ic-archive';
+      case 'ERROR_MESSAGE': return 'ic-alert';
+      default: return 'ic-activity';
+    }
+  }
+
   function buildFilterQuery(extra = {}) {
     const p = new URLSearchParams();
     p.set('range', state.range);
@@ -275,7 +324,10 @@
   function renderHeader(summary) {
     const live = summary.live || {};
     const activeCount = live.activeCount || 0;
-    activeAgentsText.textContent = `${activeCount} active`;
+    activeAgentsText.textContent = String(activeCount);
+    const activeLabel = `${activeCount} active conversation${activeCount === 1 ? '' : 's'}${activeCount > 0 ? ' — Click to inspect' : ''}`;
+    activeAgentsBtn.title = activeLabel;
+    activeAgentsBtn.setAttribute('aria-label', activeLabel);
     activeAgentsBtn.classList.toggle('is-running', activeCount > 0);
     activeAgentsBtn.disabled = activeCount === 0;
     if (activeCount > 0 && live.activeConversations?.length) {
@@ -338,7 +390,7 @@
       return `
         <article class="card kpi-card">
           <div class="kpi-label">
-            <span>${esc(w.label)}</span>
+            <span class="kpi-label-title icon-start ${windowIconClass(w.key)}">${esc(w.label)}</span>
             <span>${exactFmt.format(t.steps || 0)} steps</span>
           </div>
           <div class="kpi-value-row">
@@ -354,7 +406,7 @@
               <span class="kpi-sub-val c-fresh" title="${exactFmt.format(t.inputTokens || 0)}">${fmtTok(t.inputTokens)}</span>
             </div>
             <div>
-              <span class="kpi-sub-label">Cache Read</span>
+              <span class="kpi-sub-label icon-start ic-zap">Cache Read</span>
               <span class="kpi-sub-val c-cache" title="${exactFmt.format(t.cacheReadTokens || 0)}">${fmtTok(t.cacheReadTokens)}</span>
             </div>
             <div>
@@ -474,11 +526,16 @@
       const wCache = total > 0 ? (t.cacheReadTokens / total) * wTotal : 0;
       const wOut = total > 0 ? (t.outputTokens / total) * wTotal : 0;
       const costStr = c.totalUsd > 0 ? ` · ${fmtUSD(c.totalUsd)}` : '';
+      const iconCls = filterKey === 'surface'
+        ? surfaceIconClass(item.label)
+        : filterKey === 'model'
+          ? modelIconClass(item.label)
+          : projectIconClass(item.label);
 
       return `
         <div class="breakdown-item" role="button" tabindex="0" data-filter-key="${esc(filterKey)}" data-filter-val="${esc(item.key)}" title="Click to filter by ${esc(item.label)}">
           <div class="breakdown-row">
-            <span class="breakdown-name">${esc(item.label)}</span>
+            <span class="breakdown-name icon-start ${iconCls}">${esc(item.label)}</span>
             <span class="breakdown-meta">${fmtTok(total)}${costStr} · ${fmtPct(item.share)} · ${item.conversations} convs</span>
           </div>
           <div class="bar-track">
@@ -530,23 +587,28 @@
       const costTip = `Fresh ${fmtUSD(rc.inputUsd, '$')} · Cache ${fmtUSD(rc.cacheReadUsd, '$')} · Output ${fmtUSD(rc.outputUsd, '$')} · Saved ${fmtUSD(rc.cacheSavedUsd, '$')}`;
 
       const badges = [];
-      if (m.isRunning) badges.push('<span class="badge badge-run">RUNNING</span>');
-      if (m.surface) badges.push(`<span class="badge">${esc(m.surface)}</span>`);
-      if (m.projectName) badges.push(`<span class="badge">${esc(m.projectName)}</span>`);
-      if (c.childCount > 0) badges.push(`<span class="badge">${c.childCount} subagent${c.childCount === 1 ? '' : 's'}</span>`);
-      if (m.nestingDepth > 0 && m.agentName) badges.push(`<span class="badge">subagent:${esc(m.agentName)}</span>`);
-      if (c.compactions > 0) badges.push(`<span class="badge badge-warn">${c.compactions} compact</span>`);
-      if (c.errors > 0) badges.push(`<span class="badge badge-err">${c.errors} err</span>`);
+      if (m.isRunning) badges.push('<span class="badge badge-run badge-icon icon ic-play" role="img" title="Running" aria-label="Running"></span>');
+      if (m.surface) badges.push(`<span class="badge badge-icon icon ${surfaceIconClass(m.surface)}" role="img" title="${esc(m.surface)}" aria-label="${esc(m.surface)}"></span>`);
+      if (m.projectName) badges.push(`<span class="badge icon-start ${projectIconClass(m.projectName)}" title="Project: ${esc(m.projectName)}">${esc(m.projectName)}</span>`);
+      if (c.childCount > 0) badges.push(`<span class="badge icon-start ic-git-branch" title="${c.childCount} subagent${c.childCount === 1 ? '' : 's'}">${c.childCount}</span>`);
+      if (m.nestingDepth > 0 && m.agentName) badges.push(`<span class="badge icon-start ic-bot" title="Subagent: ${esc(m.agentName)}">${esc(m.agentName)}</span>`);
+      if (c.compactions > 0) badges.push(`<span class="badge badge-warn icon-start ic-archive" title="${c.compactions} compaction${c.compactions === 1 ? '' : 's'}">${c.compactions}</span>`);
+      if (c.errors > 0) badges.push(`<span class="badge badge-err icon-start ic-alert" title="${c.errors} error${c.errors === 1 ? '' : 's'}">${c.errors}</span>`);
+
+      const titleIconCls = m.isRunning ? 'ic-play' : m.nestingDepth > 0 ? 'ic-git-branch' : 'ic-message-square';
+      const modelCellHtml = c.primaryModel
+        ? `<span class="model-cell icon-start ${modelIconClass(c.primaryModel)}">${esc(c.primaryModel)}</span>`
+        : '—';
 
       return `
         <tr class="is-clickable" data-conv-id="${esc(m.id)}">
           <td class="conv-title-cell" data-value="${esc(title)}">
-            <div class="conv-title">
+            <div class="conv-title ${m.isRunning ? 'is-running' : ''} icon-start ${titleIconCls}">
               <span class="conv-title-text" title="${esc(title)}">${esc(title)}</span>
             </div>
             <div class="conv-sub">${badges.join('')}</div>
           </td>
-          <td data-value="${esc(c.primaryModel || '—')}">${esc(c.primaryModel || '—')}</td>
+          <td data-value="${esc(c.primaryModel || '—')}">${modelCellHtml}</td>
           <td class="num c-fresh" data-value="${r.inputTokens || 0}" title="${exactFmt.format(r.inputTokens || 0)}">${fmtTok(r.inputTokens)}</td>
           <td class="num c-cache" data-value="${r.cacheReadTokens || 0}" title="${exactFmt.format(r.cacheReadTokens || 0)}">${fmtTok(r.cacheReadTokens)}</td>
           <td class="num c-out" data-value="${r.outputTokens || 0}" title="${exactFmt.format(r.outputTokens || 0)}">${fmtTok(r.outputTokens)}</td>
@@ -581,14 +643,14 @@
 
     tbody.innerHTML = list.map((t) => {
       const topLinks = (t.topConversations || []).slice(0, 3).map((ref) => `
-        <button type="button" class="tool-link" data-conv-id="${esc(ref.id)}" title="${esc(ref.title)} (${ref.calls} calls, +${exactFmt.format(ref.contextBloat)} bloat, ${fmtUSD(ref.bloatCostUsd)})">
+        <button type="button" class="tool-link icon-start ic-message-square" data-conv-id="${esc(ref.id)}" title="${esc(ref.title)} (${ref.calls} calls, +${exactFmt.format(ref.contextBloat)} bloat, ${fmtUSD(ref.bloatCostUsd)})">
           ${esc(ref.title.slice(0, 26))}${ref.title.length > 26 ? '…' : ''} (${ref.calls})
         </button>
       `).join('');
 
       return `
         <tr>
-          <td data-value="${esc(t.name)}"><strong><code>${esc(t.name)}</code></strong></td>
+          <td data-value="${esc(t.name)}"><span class="tool-name icon-start ${toolIconClass(t.name)}"><strong><code>${esc(t.name)}</code></strong></span></td>
           <td class="num" data-value="${t.calls || 0}">${exactFmt.format(t.calls || 0)}</td>
           <td class="num" data-value="${t.steps || 0}">${exactFmt.format(t.steps || 0)}</td>
           <td class="num c-out" data-value="${t.outputTokens || 0}" title="${exactFmt.format(t.outputTokens || 0)}">${fmtTok(t.outputTokens)}</td>
@@ -615,21 +677,22 @@
     }
 
     el.innerHTML = events.map((ev) => {
-      const tools = (ev.tools || []).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
+      const tools = (ev.tools || []).map((t) => `<span class="badge icon-start ${toolIconClass(t)}">${esc(t)}</span>`).join('');
       const typeBadge = ev.type === 'CHECKPOINT'
-        ? '<span class="badge badge-warn">COMPACT</span>'
+        ? '<span class="badge badge-warn badge-icon icon ic-archive" role="img" title="Compaction Checkpoint" aria-label="Compaction Checkpoint"></span>'
         : ev.type === 'ERROR_MESSAGE'
-          ? '<span class="badge badge-err">ERROR</span>'
+          ? '<span class="badge badge-err badge-icon icon ic-alert" role="img" title="Error Message" aria-label="Error Message"></span>'
           : '';
+      const surf = ev.surface || 'App';
       return `
         <div class="live-row" data-conv-id="${esc(ev.convId)}">
-          <div class="live-time">${fmtTimeShort(ev.createdAt)}</div>
+          <div class="live-time icon-start ic-clock">${fmtTimeShort(ev.createdAt)}</div>
           <div class="live-main">
             <div class="live-title">${esc(ev.convTitle)} <span class="muted">· step #${ev.stepIndex}</span></div>
             <div class="live-meta">
-              <span class="badge">${esc(ev.surface || 'App')}</span>
-              ${ev.model ? `<span class="badge">${esc(ev.model)}</span>` : ''}
-              ${ev.agentName ? `<span class="badge">subagent:${esc(ev.agentName)}</span>` : ''}
+              <span class="badge badge-icon icon ${surfaceIconClass(surf)}" role="img" title="${esc(surf)}" aria-label="${esc(surf)}"></span>
+              ${ev.model ? `<span class="badge icon-start ${modelIconClass(ev.model)}">${esc(ev.model)}</span>` : ''}
+              ${ev.agentName ? `<span class="badge icon-start ic-bot" title="Subagent: ${esc(ev.agentName)}">${esc(ev.agentName)}</span>` : ''}
               ${typeBadge}
               ${tools}
             </div>
@@ -711,17 +774,20 @@
   }
 
   function stepTypeBadge(type) {
+    const ic = stepTypeIconClass(type);
     switch (type) {
       case 'USER_INPUT':
-        return '<span class="badge badge-user">USER_INPUT</span>';
+        return `<span class="badge badge-user badge-icon icon ${ic}" role="img" title="USER_INPUT (User Prompt)" aria-label="USER_INPUT (User Prompt)"></span>`;
       case 'SYSTEM_MESSAGE':
-        return '<span class="badge badge-sys">SYSTEM_MESSAGE</span>';
+        return `<span class="badge badge-sys badge-icon icon ${ic}" role="img" title="SYSTEM_MESSAGE" aria-label="SYSTEM_MESSAGE"></span>`;
+      case 'PLANNER_RESPONSE':
+        return `<span class="badge badge-icon icon ${ic}" role="img" title="PLANNER_RESPONSE (Model Step)" aria-label="PLANNER_RESPONSE (Model Step)"></span>`;
       case 'CHECKPOINT':
-        return '<span class="badge badge-warn">CHECKPOINT</span>';
+        return `<span class="badge badge-warn badge-icon icon ${ic}" role="img" title="CHECKPOINT (Compaction)" aria-label="CHECKPOINT (Compaction)"></span>`;
       case 'ERROR_MESSAGE':
-        return '<span class="badge badge-err">ERROR_MESSAGE</span>';
+        return `<span class="badge badge-err badge-icon icon ${ic}" role="img" title="ERROR_MESSAGE" aria-label="ERROR_MESSAGE"></span>`;
       default:
-        return `<span class="badge">${esc(type)}</span>`;
+        return `<span class="badge badge-icon icon ${ic}" role="img" title="${esc(type)}" aria-label="${esc(type)}"></span>`;
     }
   }
 
@@ -749,14 +815,14 @@
     const metaBits = [
       `<strong>Step #${d.stepIndex}</strong>`,
       stepTypeBadge(d.type),
-      d.source ? `<span class="badge">source: ${esc(d.source)}</span>` : '',
-      d.model ? `<span class="badge">${esc(d.model)}</span>` : '',
-      d.logFile ? `<span class="badge">${esc(d.logFile)}</span>` : '',
+      d.source ? `<span class="badge badge-icon icon ${surfaceIconClass(d.source)}" role="img" title="Source: ${esc(d.source)}" aria-label="Source: ${esc(d.source)}"></span>` : '',
+      d.model ? `<span class="badge icon-start ${modelIconClass(d.model)}">${esc(d.model)}</span>` : '',
+      d.logFile ? `<span class="badge icon-start ic-file-text">${esc(d.logFile)}</span>` : '',
       d.createdAt ? `<span class="muted">${fmtTime(d.createdAt)}</span>` : '',
     ].filter(Boolean).join(' ');
 
     const loadFullBtn = anyTrunc
-      ? `<button type="button" class="btn-ghost btn-sm" data-load-full="${stepIndex}">Load Full Untruncated</button>`
+      ? `<button type="button" class="btn-ghost btn-sm btn-icon icon ic-maximize" data-load-full="${stepIndex}" title="Load Full Untruncated" aria-label="Load Full Untruncated"></button>`
       : '';
 
     let bodyHtml = '';
@@ -769,14 +835,21 @@
           : d.type === 'CHECKPOINT'
             ? 'Compaction Checkpoint Summary'
             : 'Content';
+      const contentIconCls = d.type === 'USER_INPUT'
+        ? 'ic-user'
+        : d.type === 'SYSTEM_MESSAGE'
+          ? 'ic-settings'
+          : d.type === 'CHECKPOINT'
+            ? 'ic-archive'
+            : 'ic-file-text';
       const truncNote = d.contentTruncated
         ? ` <span class="badge badge-warn">showing 200 KB of ${formatBytes(d.contentBytes)}</span>`
         : `<span class="muted">${formatBytes(d.contentBytes)}</span>`;
       bodyHtml += `
         <div class="inspector-section">
           <div class="inspector-section-head">
-            <span>${label} ${truncNote}</span>
-            <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+            <span class="icon-start ${contentIconCls}">${label} ${truncNote}</span>
+            <button type="button" class="btn-copy btn-icon icon" data-copy-idx="${cid}" title="Copy" aria-label="Copy"></button>
           </div>
           <pre class="inspector-pre">${esc(d.content)}</pre>
         </div>
@@ -788,8 +861,8 @@
       bodyHtml += `
         <div class="inspector-section">
           <div class="inspector-section-head">
-            <span class="badge badge-err">Error Payload</span>
-            <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+            <span class="badge badge-err icon-start ic-alert">Error Payload</span>
+            <button type="button" class="btn-copy btn-icon icon" data-copy-idx="${cid}" title="Copy" aria-label="Copy"></button>
           </div>
           <pre class="inspector-pre inspector-err">${esc(d.error)}</pre>
         </div>
@@ -803,11 +876,11 @@
         : `<span class="muted">${formatBytes(d.thinkingBytes)}</span>`;
       bodyHtml += `
         <details class="inspector-details">
-          <summary>Thinking / Reasoning ${truncNote}</summary>
+          <summary class="icon-start ic-brain">Thinking / Reasoning ${truncNote}</summary>
           <div class="inspector-section">
             <div class="inspector-section-head">
               <span class="muted">Model reasoning trace</span>
-              <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+              <button type="button" class="btn-copy btn-icon icon" data-copy-idx="${cid}" title="Copy" aria-label="Copy"></button>
             </div>
             <pre class="inspector-pre">${esc(d.thinking)}</pre>
           </div>
@@ -822,8 +895,8 @@
         return `
           <div class="inspector-tool-card">
             <div class="inspector-section-head">
-              <code>${esc(tc.name)}</code>
-              ${cid >= 0 ? `<button type="button" class="btn-copy" data-copy-idx="${cid}">Copy Args</button>` : ''}
+              <code class="icon-start ${toolIconClass(tc.name)}">${esc(tc.name)}</code>
+              ${cid >= 0 ? `<button type="button" class="btn-copy btn-icon icon" data-copy-idx="${cid}" title="Copy Args" aria-label="Copy Args"></button>` : ''}
             </div>
             ${argsStr ? `<pre class="inspector-pre">${esc(argsStr)}</pre>` : '<div class="muted">No arguments</div>'}
           </div>
@@ -831,7 +904,7 @@
       }).join('');
       bodyHtml += `
         <div class="inspector-section">
-          <div class="inspector-section-head"><span>Tool Calls (${d.toolCalls.length})</span></div>
+          <div class="inspector-section-head"><span class="icon-start ic-wrench">Tool Calls (${d.toolCalls.length})</span></div>
           <div class="inspector-tool-list">${callsHtml}</div>
         </div>
       `;
@@ -846,8 +919,8 @@
         return `
           <div class="inspector-tool-card">
             <div class="inspector-section-head">
-              <span>Step #${out.stepIndex} (${esc(out.type)}) ${truncNote}</span>
-              <button type="button" class="btn-copy" data-copy-idx="${cid}">Copy</button>
+              <span class="icon-start ic-terminal">Step #${out.stepIndex} (${esc(out.type)}) ${truncNote}</span>
+              <button type="button" class="btn-copy btn-icon icon" data-copy-idx="${cid}" title="Copy" aria-label="Copy"></button>
             </div>
             <pre class="inspector-pre">${esc(out.content)}</pre>
           </div>
@@ -855,7 +928,7 @@
       }).join('');
       bodyHtml += `
         <details class="inspector-details">
-          <summary>Tool Outputs (${d.toolOutputs.length} GENERIC step${d.toolOutputs.length === 1 ? '' : 's'})</summary>
+          <summary class="icon-start ic-terminal">Tool Outputs (${d.toolOutputs.length} GENERIC step${d.toolOutputs.length === 1 ? '' : 's'})</summary>
           <div class="inspector-tool-list">${outsHtml}</div>
         </details>
       `;
@@ -884,13 +957,20 @@
       btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         const text = copyItems[Number(btn.dataset.copyIdx)] ?? '';
+        const origTitle = btn.getAttribute('title') || 'Copy';
         try {
           await navigator.clipboard.writeText(text);
-          const orig = btn.textContent;
-          btn.textContent = 'Copied';
-          setTimeout(() => { btn.textContent = orig; }, 1200);
+          btn.classList.add('is-copied');
+          btn.title = 'Copied';
+          setTimeout(() => {
+            btn.classList.remove('is-copied');
+            btn.title = origTitle;
+          }, 1200);
         } catch {
-          btn.textContent = 'Copy failed';
+          btn.title = 'Copy failed';
+          setTimeout(() => {
+            btn.title = origTitle;
+          }, 1200);
         }
       });
     }
@@ -935,27 +1015,29 @@
     const steps = detail.steps || [];
 
     convDialogTitle.textContent = m.title || (m.agentName ? `Subagent: ${m.agentName}` : m.id);
+    convDialogTitle.className = `icon-start ${m.isRunning ? 'ic-play' : m.nestingDepth > 0 ? 'ic-git-branch' : 'ic-message-square'}`;
     const ws = (m.workspaceUris && m.workspaceUris[0]) || m.projectName || '';
     convDialogSubtitle.textContent = `${m.id} · ${ws}`;
 
     const badges = [];
-    if (m.isRunning) badges.push('<span class="badge badge-run">RUNNING</span>');
-    if (m.surface) badges.push(`<span class="badge">${esc(m.surface)}</span>`);
-    if (sum.primaryModel) badges.push(`<span class="badge">${esc(sum.primaryModel)}</span>`);
-    if (m.agentName) badges.push(`<span class="badge">agent: ${esc(m.agentName)}</span>`);
+    if (m.isRunning) badges.push('<span class="badge badge-run badge-icon icon ic-play" role="img" title="Running" aria-label="Running"></span>');
+    if (m.surface) badges.push(`<span class="badge badge-icon icon ${surfaceIconClass(m.surface)}" role="img" title="${esc(m.surface)}" aria-label="${esc(m.surface)}"></span>`);
+    if (sum.primaryModel) badges.push(`<span class="badge icon-start ${modelIconClass(sum.primaryModel)}">${esc(sum.primaryModel)}</span>`);
+    if (m.agentName) badges.push(`<span class="badge icon-start ic-bot" title="Agent: ${esc(m.agentName)}">${esc(m.agentName)}</span>`);
     convDialogBadges.innerHTML = badges.join('');
 
+    const parentTitle = detail.parent ? (detail.parent.title || detail.parent.id) : '';
     const parentHtml = detail.parent
-      ? `<div><button type="button" class="chip-btn" data-open-conv="${esc(detail.parent.id)}">↑ Back to parent: ${esc(detail.parent.title || detail.parent.id)}</button></div>`
+      ? `<div><button type="button" class="chip-btn icon-start ic-arrow-up" data-open-conv="${esc(detail.parent.id)}" title="Back to parent: ${esc(parentTitle)}" aria-label="Back to parent: ${esc(parentTitle)}">${esc(parentTitle)}</button></div>`
       : '';
 
     const childrenHtml = detail.children?.length
       ? `
         <div class="card">
-          <div class="card-head"><h3>Child Subagents (${detail.children.length})</h3></div>
+          <div class="card-head"><h3 class="icon-start ic-git-branch">Child Subagents (${detail.children.length})</h3></div>
           <div class="subagent-chips">
             ${detail.children.map((ch) => `
-              <button type="button" class="chip-btn" data-open-conv="${esc(ch.meta.id)}">
+              <button type="button" class="chip-btn icon-start ic-bot" data-open-conv="${esc(ch.meta.id)}">
                 <span>${esc(ch.meta.agentName || 'subagent')}</span>
                 <span class="muted">${fmtTok(ch.direct.totalTokens)} tok · ${ch.direct.steps} steps</span>
               </button>
@@ -970,7 +1052,7 @@
     const kpiHtml = `
       <div class="kpi-grid">
         <div class="card kpi-card">
-          <div class="kpi-label"><span>Direct Tokens</span><span>${exactFmt.format(d.steps || 0)} steps</span></div>
+          <div class="kpi-label"><span class="kpi-label-title icon-start ic-layers">Direct Tokens</span><span>${exactFmt.format(d.steps || 0)} steps</span></div>
           <div class="kpi-value-row">
             <div class="kpi-value">${fmtTok(d.totalTokens)}</div>
             <div class="kpi-cost-group">
@@ -980,12 +1062,12 @@
           </div>
           <div class="kpi-subgrid">
             <div><span class="kpi-sub-label">Fresh</span><span class="kpi-sub-val c-fresh">${fmtTok(d.inputTokens)}</span></div>
-            <div><span class="kpi-sub-label">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(d.cacheReadTokens)}</span></div>
+            <div><span class="kpi-sub-label icon-start ic-zap">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(d.cacheReadTokens)}</span></div>
             <div><span class="kpi-sub-label">Output</span><span class="kpi-sub-val c-out">${fmtTok(d.outputTokens)}</span></div>
           </div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label"><span>Rollup (+Subagents)</span><span>${sum.childCount || 0} children</span></div>
+          <div class="kpi-label"><span class="kpi-label-title icon-start ic-git-branch">Rollup (+Subagents)</span><span>${sum.childCount || 0} children</span></div>
           <div class="kpi-value-row">
             <div class="kpi-value">${fmtTok(r.totalTokens)}</div>
             <div class="kpi-cost-group">
@@ -995,12 +1077,12 @@
           </div>
           <div class="kpi-subgrid">
             <div><span class="kpi-sub-label">Fresh</span><span class="kpi-sub-val c-fresh">${fmtTok(r.inputTokens)}</span></div>
-            <div><span class="kpi-sub-label">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(r.cacheReadTokens)}</span></div>
+            <div><span class="kpi-sub-label icon-start ic-zap">Cache</span><span class="kpi-sub-val c-cache">${fmtTok(r.cacheReadTokens)}</span></div>
             <div><span class="kpi-sub-label">Output</span><span class="kpi-sub-val c-out">${fmtTok(r.outputTokens)}</span></div>
           </div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label"><span>Context &amp; Health</span><span>${sum.toolCalls || 0} tool calls</span></div>
+          <div class="kpi-label"><span class="kpi-label-title icon-start ic-activity">Context &amp; Health</span><span>${sum.toolCalls || 0} tool calls</span></div>
           <div class="kpi-value">${fmtTok(sum.peakContext)}</div>
           <div class="kpi-subgrid">
             <div><span class="kpi-sub-label">Cache Hit</span><span class="kpi-sub-val">${fmtPct(d.cacheHitRate)}</span></div>
@@ -1016,9 +1098,9 @@
     const toolsHtml = detail.tools?.length
       ? `
         <div class="card">
-          <div class="card-head"><h3>Tools Used in This Conversation</h3></div>
+          <div class="card-head"><h3 class="icon-start ic-wrench">Tools Used in This Conversation</h3></div>
           <div class="tool-pills">
-            ${detail.tools.map((t) => `<span class="badge"><code>${esc(t.name)}</code> · ${t.calls} calls · +${fmtTok(t.contextBloat)} bloat</span>`).join('')}
+            ${detail.tools.map((t) => `<span class="badge icon-start ${toolIconClass(t.name)}"><code>${esc(t.name)}</code> · ${t.calls} calls · +${fmtTok(t.contextBloat)} bloat</span>`).join('')}
           </div>
         </div>
       `
@@ -1033,17 +1115,17 @@
     };
 
     const filterDefs = [
-      ['all', `All (${counts.all})`],
-      ['user', `User Prompts (${counts.user})`],
-      ['system', `System Messages (${counts.system})`],
-      ['model', `Model Steps (${counts.model})`],
-      ['events', `Compactions & Errors (${counts.events})`],
+      ['all', String(counts.all), 'ic-list', `All steps (${counts.all})`],
+      ['user', String(counts.user), 'ic-user', `User Prompts (${counts.user})`],
+      ['system', String(counts.system), 'ic-settings', `System Messages (${counts.system})`],
+      ['model', String(counts.model), 'ic-sparkles', `Model Steps (${counts.model})`],
+      ['events', String(counts.events), 'ic-alert', `Compactions & Errors (${counts.events})`],
     ];
 
     const filterBarHtml = `
       <div class="step-filter-bar" role="group" aria-label="Filter conversation steps">
-        ${filterDefs.map(([key, label]) => `
-          <button type="button" class="step-filter-btn ${state.stepFilter === key ? 'is-active' : ''}" data-step-filter="${key}">${esc(label)}</button>
+        ${filterDefs.map(([key, label, iconCls, tip]) => `
+          <button type="button" class="step-filter-btn icon-start ${iconCls} ${state.stepFilter === key ? 'is-active' : ''}" data-step-filter="${key}" title="${esc(tip)}" aria-label="${esc(tip)}">${esc(label)}</button>
         `).join('')}
       </div>
     `;
@@ -1056,12 +1138,12 @@
     const inspectorCopyMap = new Map();
     const timelineRows = visibleSteps.map((st) => {
       const expanded = state.expandedSteps.has(st.stepIndex);
-      const tools = (st.tools || []).map((t) => `<span class="badge">${esc(t)}</span>`).join('');
+      const tools = (st.tools || []).map((t) => `<span class="badge icon-start ${toolIconClass(t)}">${esc(t)}</span>`).join('');
       const preview = st.preview ? `<span class="step-preview" title="${esc(st.preview)}">${esc(st.preview)}</span>` : '';
       const note = st.errorMsg
-        ? `<span class="badge badge-err">${esc(st.errorMsg)}</span>`
+        ? `<span class="badge badge-err icon-start ic-alert">${esc(st.errorMsg)}</span>`
         : st.type === 'CHECKPOINT'
-          ? '<span class="badge badge-warn">Compaction checkpoint</span>'
+          ? '<span class="badge badge-warn icon-start ic-archive">Compaction checkpoint</span>'
           : st.nextFreshDelta > 0
             ? `<span class="muted">+${fmtTok(st.nextFreshDelta)} bloat next</span>`
             : '';
@@ -1084,11 +1166,15 @@
           ? '<span class="muted">unpriced</span>'
           : '—';
 
+      const stepModelHtml = st.model
+        ? `<span class="model-cell icon-start ${modelIconClass(st.model)}">${esc(st.model)}</span>`
+        : '—';
+
       return `
         <tr class="step-row ${expanded ? 'is-expanded' : ''}" data-step-index="${st.stepIndex}" tabindex="0" aria-expanded="${expanded}">
-          <td class="num"><span class="step-caret" aria-hidden="true">${expanded ? '▾' : '▸'}</span> #${st.stepIndex}</td>
+          <td class="num"><span class="step-caret icon" aria-hidden="true"></span> #${st.stepIndex}</td>
           <td>${stepTypeBadge(st.type)}</td>
-          <td>${esc(st.model || '—')}</td>
+          <td>${stepModelHtml}</td>
           <td class="num c-fresh">${fmtTok(st.inputTokens)}</td>
           <td class="num c-cache">${fmtTok(st.cacheReadTokens)}</td>
           <td class="num c-out">${fmtTok(st.outputTokens)}</td>
@@ -1204,7 +1290,7 @@
     return `
       <div class="card">
         <div class="card-head">
-          <h3>Context Window Growth</h3>
+          <h3 class="icon-start ic-trending-up">Context Window Growth</h3>
           <span class="muted">Peak ${fmtTok(maxCtx)} tokens across ${pts.length} steps</span>
         </div>
         <div class="chart-wrap">
@@ -1314,7 +1400,7 @@
       ratesDialogSubtitle.textContent = `Source: ${pricing.source} · Currency: ${pricing.currency} (${pricing.unit})`;
       const rowsHtml = (pricing.rates || []).map((r) => `
         <tr>
-          <td><strong>${esc(r.label)}</strong><div class="muted"><code>${esc(r.family)}</code></div></td>
+          <td><strong class="model-cell icon-start ${modelIconClass(r.family)}">${esc(r.label)}</strong><div class="muted"><code>${esc(r.family)}</code></div></td>
           <td class="num c-fresh">${fmtRateUSD(r.inputPerMillion)}</td>
           <td class="num c-cache">${fmtRateUSD(r.cacheReadPerMillion)}</td>
           <td class="num c-out">${fmtRateUSD(r.outputPerMillion)}</td>
@@ -1322,7 +1408,7 @@
         </tr>
       `).join('');
       ratesDialogBody.innerHTML = `
-        <div class="card">${esc(pricing.disclaimer)}</div>
+        <div class="card info-banner icon-start ic-info">${esc(pricing.disclaimer)}</div>
         <div class="card table-card">
           <div class="table-wrap" tabindex="0">
             <table style="min-inline-size: 560px">
@@ -1346,38 +1432,142 @@
   });
 
   // --- Live SSE ---
+  const tabId = (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
   let refreshTimer = null;
   let eventSource = null;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
+  let lastSSEActivityAt = 0;
+  let closeNotified = false;
+
   function scheduleRefresh() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refreshAll, 250);
   }
 
+  function clearReconnectTimer() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+
+  function setSSEConnected() {
+    sseStatus.classList.add('is-connected');
+    sseStatus.classList.remove('is-error');
+    sseStatusText.textContent = '';
+    sseStatusText.classList.add('icon');
+    sseStatus.title = 'Live — Real-time Server-Sent Events connected';
+    sseStatus.setAttribute('aria-label', 'Live — Real-time updates connected');
+    lastSSEActivityAt = Date.now();
+    reconnectAttempt = 0;
+    clearReconnectTimer();
+  }
+
+  function scheduleManualReconnect() {
+    if (closeNotified || reconnectTimer) return;
+    const delay = Math.min(5000, 1500 * Math.pow(2, reconnectAttempt));
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!closeNotified) {
+        connectSSE();
+      }
+    }, delay);
+  }
+
+  function notifyTabClose() {
+    if (closeNotified) return;
+    closeNotified = true;
+    const url = `/api/client/close?clientId=${encodeURIComponent(tabId)}`;
+    try {
+      if (!navigator.sendBeacon || !navigator.sendBeacon(url)) {
+        fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+      }
+    } catch {
+      try {
+        fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+      } catch {
+        // Best-effort beacon on unload.
+      }
+    }
+  }
+
   function connectSSE() {
+    clearReconnectTimer();
     if (eventSource) {
       eventSource.close();
+      eventSource = null;
     }
-    const es = new EventSource('/api/events');
+    const es = new EventSource(`/api/events?clientId=${encodeURIComponent(tabId)}`);
     eventSource = es;
     es.addEventListener('open', () => {
-      sseStatus.classList.add('is-connected');
-      sseStatus.classList.remove('is-error');
-      sseStatusText.textContent = 'Live';
+      if (es !== eventSource) return;
+      setSSEConnected();
     });
     es.addEventListener('update', () => {
-      sseStatus.classList.add('is-connected');
-      sseStatus.classList.remove('is-error');
-      sseStatusText.textContent = 'Live';
+      if (es !== eventSource) return;
+      setSSEConnected();
       scheduleRefresh();
     });
+    es.addEventListener('ping', () => {
+      if (es !== eventSource) return;
+      setSSEConnected();
+    });
     es.addEventListener('error', () => {
+      if (es !== eventSource) return;
       sseStatus.classList.remove('is-connected');
       sseStatus.classList.add('is-error');
+      sseStatusText.classList.remove('icon');
       sseStatusText.textContent = 'Reconnecting…';
+      sseStatus.title = 'Disconnected — Reconnecting to agy-stats…';
+      sseStatus.setAttribute('aria-label', 'Reconnecting');
+      if (es.readyState === EventSource.CLOSED) {
+        scheduleManualReconnect();
+      }
     });
   }
 
+  function ensureSSEHealthy(forceReconnect) {
+    if (closeNotified) return;
+    const stale = lastSSEActivityAt > 0 && Date.now() - lastSSEActivityAt > 35000;
+    if (forceReconnect || !eventSource || eventSource.readyState !== EventSource.OPEN || stale) {
+      connectSSE();
+      scheduleRefresh();
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      ensureSSEHealthy(false);
+    }
+  });
+  window.addEventListener('resume', () => ensureSSEHealthy(false));
+  window.addEventListener('online', () => ensureSSEHealthy(true));
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted || !eventSource) {
+      closeNotified = false;
+      ensureSSEHealthy(true);
+    }
+  });
+
+  setInterval(() => {
+    if (
+      document.visibilityState === 'visible' &&
+      !closeNotified &&
+      eventSource &&
+      eventSource.readyState === EventSource.OPEN &&
+      lastSSEActivityAt > 0 &&
+      Date.now() - lastSSEActivityAt > 60000
+    ) {
+      connectSSE();
+    }
+  }, 15000);
+
   window.addEventListener('pagehide', () => {
+    notifyTabClose();
+    clearReconnectTimer();
     if (eventSource) {
       eventSource.close();
       eventSource = null;
